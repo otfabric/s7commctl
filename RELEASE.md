@@ -1,5 +1,19 @@
 # s7commctl Releases
 
+## v0.13.1
+
+**Date:** 2026-11-30
+**Previous release:** v0.13.0
+
+Built on go-s7comm v0.19.0 (was v0.18.0; go-s7comm RELEASE.md, v0.19.0). No command, flag, output or exit code changes.
+
+### Changed
+
+- go-s7comm v0.19.0 adds an admission decision, typed connection and request facts and hook refusals to its `server` package, and tables of allowed job functions and user data groups to its client (`client.WithAllowedJobs`, `client.WithAllowedUserdata`). s7commctl does not use package `server` and sets no allowed tables, so every request it sends is sent as with v0.18.0: the client sends the same bytes and gives the same errors.
+- The release workflow uses otfabric/.github `go-binary-release.yml` v3.9.0, which refuses draft release notes.
+
+---
+
 ## v0.13.0
 
 **Date:** 2026-11-20
