@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   ci:
-    uses: otfabric/.github/.github/workflows/go-ci.yml@v3.8.0
+    uses: otfabric/.github/.github/workflows/go-ci.yml@361efddd420a4d8fa83d640ea786f5a093be985d
     with:
       # otfabric-policy runs in docs.yml, on every pull request and push to main.
       run-policy: false
@@ -22,7 +22,6 @@ jobs:
       test-exclude-regex: "/example(s)?($|/)"
       fuzz-time: 10s
       codecov-name: s7commctl
-      go-versions: '["1.26", "1.27"]'
     secrets: inherit
 
   # go-ci gates the total; this gates each package (COVER_PKG_MIN).
