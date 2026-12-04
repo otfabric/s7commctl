@@ -1,5 +1,18 @@
 # s7commctl Releases
 
+## v0.13.3
+
+**Date:** 2026-12-04
+**Previous release:** v0.13.2
+
+Built on go-s7comm v0.24.0 (was v0.22.0; go-s7comm RELEASE.md, v0.23.0 and v0.24.0). No command, flag, output or exit code changes.
+
+### Changed
+
+- go-s7comm v0.24.0 dials, completes the COTP handshake and sets up the session of `Connect` without holding the call turn of the client, and takes the turn only to install the new session; operations issued during a replacing `Connect` use the previously established session. go-s7comm v0.23.0 changes `Server.Close` in its `server` package, which s7commctl does not use, makes the scan helpers (`Discover`, `ProbeRackSlots`, `CompareRead`) report failing application code as an error of its candidate, and closes a Dialer's connection outside the client's lock. s7commctl makes one `Connect` per command, before any other call, through its own SOCKS5 Dialer when one is configured, and never calls the client from two goroutines: every request it sends is sent as with v0.22.0, with the same bytes, and a failed or interrupted connect gives the same exit code (an ended context is still a timeout or an interruption). Applications that build s7commctl from source now get go-s7comm v0.24.0 or later.
+
+---
+
 ## v0.13.2
 
 **Date:** 2026-12-04
