@@ -1,5 +1,18 @@
 # s7commctl Releases
 
+## v0.13.2
+
+**Date:** 2026-12-04
+**Previous release:** v0.13.1
+
+Built on go-s7comm v0.22.0 (was v0.19.0; go-s7comm RELEASE.md, v0.20.0 to v0.22.0). No command, flag, output or exit code changes.
+
+### Changed
+
+- go-s7comm v0.20.0 to v0.22.0 close GHSA-c3pm-gfjv-r3hx, GHSA-cm4v-7qhh-fghh and GHSA-c46f-c6pq-fv55 in its `server` package, which s7commctl does not use. On the client side, `Close` now ends a call waiting for its turn at once and the client's `Logger` runs after the call has given the turn back; s7commctl makes one call at a time on a connection, so every request it sends is sent as with v0.19.0, with the same bytes and the same errors. Applications that build s7commctl from source now get go-s7comm v0.22.0 or later.
+
+---
+
 ## v0.13.1
 
 **Date:** 2026-11-30
