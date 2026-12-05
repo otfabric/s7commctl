@@ -1,5 +1,18 @@
 # s7commctl Releases
 
+## v0.13.4
+
+**Date:** 2026-12-05
+**Previous release:** v0.13.3
+
+Built on go-s7comm v0.25.0 (was v0.24.0; go-s7comm RELEASE.md, v0.24.1 and v0.25.0). No command, flag, output or exit code changes.
+
+### Changed
+
+- go-s7comm v0.25.0 counts the `Close` of a Dialer's connection that outlasts the bound of `WithTimeout` (`Client.AbandonedCloses`), and a client whose such `Close` has not returned installs no new session: `Connect` returns `ErrCloseInProgress`. s7commctl makes one `Connect` per client, before any other call, through a Dialer (TCP, or SOCKS5 when one is configured) whose connections close promptly, so it never meets that error. The rest of v0.25.0 (a bounded `Server.Close`, the server's listening line, panic values rendered by type) and v0.24.1 (GHSA-5fh9-xc3q-2gg6) change go-s7comm's `server` package, which s7commctl does not use. Every request it sends is sent as with v0.24.0, with the same bytes. Applications that build s7commctl from source now get go-s7comm v0.25.0 or later.
+
+---
+
 ## v0.13.3
 
 **Date:** 2026-12-04
