@@ -42,8 +42,8 @@ type DeviceConfig struct {
 	BruteRack         bool   `flag:"brute-rack-slot" env:"S7COMMCTL_BRUTE_RACK_SLOT" desc:"Brute rack 0-3 and slot 0-5"`
 	LocalTSAP         string `flag:"local-tsap" env:"S7COMMCTL_LOCAL_TSAP" desc:"Local TSAP (decimal or 0x hex)"`
 	RemoteTSAP        string `flag:"remote-tsap" env:"S7COMMCTL_REMOTE_TSAP" desc:"Remote TSAP (decimal or 0x hex)"`
-	Timeout           int    `flag:"timeout" env:"S7COMMCTL_TIMEOUT" desc:"Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request)"`
-	RequestTimeout    *int   `flag:"request-timeout" env:"S7COMMCTL_REQUEST_TIMEOUT" desc:"Timeout in milliseconds for each request after connecting (not set: --timeout; 0: no bound per request)"`
+	Timeout           int    `flag:"timeout" env:"S7COMMCTL_TIMEOUT" desc:"Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s)"`
+	RequestTimeout    *int   `flag:"request-timeout" env:"S7COMMCTL_REQUEST_TIMEOUT" desc:"Timeout in milliseconds for each request after connecting (not set: --timeout; 0: no bound per request, with --source-addr or --proxy --timeout plus 100 ms)"`
 	RateLimitMS       int    `flag:"rate-limit-ms" env:"S7COMMCTL_RATE_LIMIT_MS" desc:"Minimum delay between protocol operations in ms"`
 	Quiet             bool   `flag:"quiet" env:"S7COMMCTL_QUIET" desc:"Minimal output"`
 	NoExposureWarning bool   `flag:"no-exposure-warning" env:"S7COMMCTL_NO_EXPOSURE_WARNING" desc:"Suppress public routable IP warning (e.g. authorized environments)"`
@@ -414,7 +414,7 @@ type ProfileConfig struct {
 	IP                string `flag:"ip" env:"S7COMMCTL_IP" desc:"Target IP address"`
 	Port              int    `flag:"port" env:"S7COMMCTL_PORT" desc:"TCP port (default 102)"`
 	Timeout           int    `flag:"timeout" env:"S7COMMCTL_TIMEOUT" desc:"Timeout in milliseconds for each probe, connecting, and each request when --request-timeout is not set; the whole run is bounded by twice this (0: 5 s, no bound per request)"`
-	RequestTimeout    *int   `flag:"request-timeout" env:"S7COMMCTL_REQUEST_TIMEOUT" desc:"Timeout in milliseconds for each request after connecting, within the bound of the whole run (not set: --timeout; 0: no bound per request)"`
+	RequestTimeout    *int   `flag:"request-timeout" env:"S7COMMCTL_REQUEST_TIMEOUT" desc:"Timeout in milliseconds for each request after connecting, within the bound of the whole run (not set: --timeout; 0: no bound per request, with --source-addr or --proxy --timeout plus 100 ms)"`
 	NoExposureWarning bool   `flag:"no-exposure-warning" env:"S7COMMCTL_NO_EXPOSURE_WARNING" desc:"Suppress public routable IP warning"`
 	Format            string `flag:"format" env:"S7COMMCTL_FORMAT" desc:"Output format: text, json"`
 }

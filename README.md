@@ -216,13 +216,13 @@ On the commands that connect to one PLC (`identify`, `read`, `write`, `blocks`, 
 | `--request-timeout` | Each request is bounded by |
 |---|---|
 | not set (the default) | `--timeout`, as in v0.11.0; nothing when `--timeout` is 0 or negative |
-| `0` | nothing: the command waits for the answer until the connection fails or it is interrupted |
+| `0` | nothing: the command waits for the answer until the connection fails or it is interrupted; with `--source-addr` or `--proxy`, `--timeout` (0: 5 s) plus 100 ms (since v0.14.0) |
 | above 0 | that value, whatever `--timeout` is |
 | negative | nothing is sent: a usage error (exit 2) before connecting |
 
 - A request without an answer in time ends the command with exit 5 (timeout) and an error that ends in `context deadline exceeded`, as a timeout while connecting does, whichever of the two flags set the bound. A read reports status `timeout` (exit 0, or 1 with `--strict-read`), and `record` counts the sample as failed.
 - The connection ends with that request. A `write` whose answer comes too late may have been carried out by the PLC.
-- `--timeout 0`, or a negative value, keeps 5 s for connecting. `--timeout 0` alone also sets no bound per request, as before v0.11.0; `--timeout 2000 --request-timeout 0` bounds connecting by 2 s and sets no bound per request.
+- `--timeout 0`, or a negative value, keeps 5 s for connecting. `--timeout 0` alone also sets no bound per request, as before v0.11.0; `--timeout 2000 --request-timeout 0` bounds connecting by 2 s and sets no bound per request. With `--source-addr` or `--proxy`, go-s7comm (v0.26.0) bounds a request without a bound of its own by the bound of connecting plus 100 ms: there, `--timeout 0` alone ends a request after 5.1 s, and `--timeout 2000 --request-timeout 0` after 2.1 s, with exit 5 and an error that ends in `did not return within 100ms of its bound: the connection is abandoned`.
 - `scan read-ranges` bounds each probe read by `--timeout` in any case (0: 5 s), as before v0.12.0: a smaller `--request-timeout` ends a probe read earlier, a larger one or `0` does not lengthen it.
 
 `profile` applies `--timeout` to each probe and to connecting, and `--request-timeout` to each request of identify and the block list, with the same rules. It bounds the whole run by twice `--timeout` (0: 10 s), and that bound applies to the requests too: a `--request-timeout` above it does not lengthen the run. `discover`, `probe rackslot` and `compare read` have a `--timeout` of their own, per host, attempt or candidate, and no `--request-timeout` ([docs/commands.md](docs/commands.md)).
