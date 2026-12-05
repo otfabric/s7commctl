@@ -1,5 +1,31 @@
 # s7commctl Releases
 
+## v0.14.0
+
+**Date:** 2026-12-05
+**Previous release:** v0.13.4
+
+Built on go-s7comm v0.26.0 (was v0.25.0; go-s7comm RELEASE.md, v0.26.0). go-s7comm v0.26.0 fixes GHSA-683g-rqf7-2h4g in its `server` package, which s7commctl does not use. With `--source-addr` or `--proxy`, a request without a bound of its own now ends after the bound of connecting plus 100 ms. No exit code changes.
+
+### Breaking
+
+- **With `--source-addr` or `--proxy`, a request has a bound even when `--request-timeout` is `0`.** These flags give go-s7comm s7commctl's Dialer, and go-s7comm v0.26.0 runs the reads and writes of a Dialer's connection on goroutines of its own, waiting for each until the deadline set on it or, when none is set, the bound of connecting plus 100 ms. A request with `--request-timeout 0`, or with `--timeout 0` and no `--request-timeout`, now ends after `--timeout` (0: 5 s) plus 100 ms with exit 5 (timeout) and an error that ends in `did not return within 100ms of its bound: the connection is abandoned`, where before it waited for the answer until the connection failed or the command was interrupted. Without these flags nothing changes. Who notices: a script that sets `--request-timeout 0` with `--source-addr` or `--proxy` for a request that takes longer than `--timeout` (a long block upload); set `--request-timeout` above the longest request instead.
+
+### Changed
+
+- go-s7comm v0.26.0: a `write` given up after its request was sent (a timeout or a lost connection while waiting for the answer) keeps its exit code, and its error ends in `: outcome unknown: the write request was sent, its answer was not read`: the PLC may have carried it out. The errors s7commctl classifies into exit codes are matched with `errors.Is` and `errors.As` after the call returned, as before. The rest of v0.26.0 (the `Close` of a Dialer's connection that a `Connect` replaced, counted connections) concerns calls s7commctl does not make: it makes one `Connect` per client. Every request it sends is sent as with v0.25.0, with the same bytes. Applications that build s7commctl from source now get go-s7comm v0.26.0 or later.
+- The help text of `--timeout` and `--request-timeout` names the bound with `--source-addr` or `--proxy` (docs/commands.md). README.md (Timeouts) and SECURITY.md (Limits) describe it.
+
+### Correction to v0.13.4
+
+v0.13.4 said that go-s7comm v0.24.1 dealt with GHSA-5fh9-xc3q-2gg6, and its release text called that advisory fixed in v0.24.1. The fix in v0.24.1 was incomplete: GHSA-683g-rqf7-2h4g (affected: go-s7comm v0.10.0 to v0.25.0) is fixed in go-s7comm v0.26.0, which this release requires. Both concern go-s7comm's `server` package, which s7commctl does not use.
+
+### Tests
+
+- `cmd/s7commctl/cmd_device_test.go`: `TestRequestTimeout_ZeroWithADialer` (`--timeout 300 --request-timeout 0` with `--source-addr`, and with `--proxy`, against a PLC that answers after 5 s: exit 5, the error matches `os.ErrDeadlineExceeded` and names the bound, the answer is not waited for). It fails on go-s7comm v0.25.0, which waits for the answer.
+
+---
+
 ## v0.13.4
 
 **Date:** 2026-12-05

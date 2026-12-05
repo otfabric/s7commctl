@@ -19,6 +19,7 @@ import (
 
 	"github.com/otfabric/go-s7comm/model"
 	"github.com/otfabric/go-s7comm/wire"
+	"github.com/otfabric/s7commctl/internal/socks5test"
 )
 
 // usageCases are the validation failures every device command shares.
@@ -1443,6 +1444,44 @@ func TestRequestTimeout_BoundsEachRequest(t *testing.T) {
 			p := newFakePLC(t)
 			p.slowAnswer, p.slowSetup = tc.slowAnswer, tc.slowSetup
 			tc.check(t, p, runCLI(t, append(p.args("identify"), tc.flags...)...))
+		})
+	}
+}
+
+// TestRequestTimeout_ZeroWithADialer: with --source-addr or --proxy, the
+// connection comes from s7commctl's Dialer, and go-s7comm (v0.26.0) bounds
+// each request without a bound of its own by the bound of connecting plus
+// 100 ms. --request-timeout 0, and --timeout 0 alone, then end a request the
+// PLC does not answer after --timeout (0: 5 s) plus 100 ms, with exit 5; the
+// error matches os.ErrDeadlineExceeded. Without a Dialer the request still
+// has no bound (TestRequestTimeout_BoundsEachRequest).
+func TestRequestTimeout_ZeroWithADialer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+	}{
+		{"--source-addr", []string{"--source-addr", "127.0.0.1"}},
+		{"--proxy", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakePLC(t)
+			p.slowAnswer = 5 * time.Second
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--proxy", socks5test.Start(t).URL()}
+			}
+			start := time.Now()
+			r := runCLI(t, append(p.args("identify"), append([]string{"--timeout", "300", "--request-timeout", "0"}, flags...)...)...)
+			r.wantCode(t, "did not return within 100ms of its bound", func(code int) bool { return code == codeTimeout }, "5 (timeout)")
+			if !errors.Is(r.err, os.ErrDeadlineExceeded) {
+				t.Errorf("error %q does not match os.ErrDeadlineExceeded", r.err)
+			}
+			if n := p.slowAnswersSent(); n != 0 {
+				t.Errorf("the command waited for the slow answer (%d sent)", n)
+			}
+			if d := time.Since(start); d > 4*time.Second {
+				t.Errorf("the command ran %v, want about --timeout plus 100 ms", d)
+			}
 		})
 	}
 }
