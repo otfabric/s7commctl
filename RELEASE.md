@@ -1,5 +1,20 @@
 # s7commctl Releases
 
+## v0.14.1
+
+**Date:** 2026-12-14
+**Previous release:** v0.14.0
+
+Built on go-s7comm v0.27.0 (was v0.26.0; go-s7comm RELEASE.md, v0.26.1 and v0.27.0). No command, flag, output or exit code changes.
+
+### Changed
+
+- go-s7comm v0.27.0 reports refusals at the bound of the handshakes from two goroutines of its `server` package, one for the `OnConnection` facts and one for the `Logger`'s lines, under policy 1.11 (OBS-R03). v0.26.1 moves to go-cotp v1.4.4, whose failed `Connect` closes the stream before clearing the handshake's deadline. s7commctl does not use the `server` package. Its `Connect` goes through a Dialer whose connections close promptly. Every request it sends is sent as with v0.26.0, with the same bytes.
+- go-cotp v1.4.2 → v1.4.4 (indirect).
+- Policy pin 1.11 (`.otfabric/policy.yaml`, AGENTS.md, the `policy-version` of docs.yml v1.11.2). Policies 1.10 and 1.11 ask nothing new of the `cli` profile.
+
+---
+
 ## v0.14.0
 
 **Date:** 2026-12-05
