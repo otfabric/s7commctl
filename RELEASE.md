@@ -1,5 +1,21 @@
 # s7commctl Releases
 
+## v0.14.2
+
+**Date:** 2026-12-15
+**Previous release:** v0.14.1
+
+Third-party dependency update: spf13/pflag v1.0.10 → v1.1.0, the CLI's flag parser. Commands, flags, output on success and exit codes are unchanged; the help text and one kind of error message read differently.
+
+### Changed
+
+- **Help text.** pflag v1.1.0 shows a boolean flag with its explicit value syntax, `--quiet[=true|false]` (was `--quiet`), so the flag column of every command's help is wider. The flags parse as before: `--quiet`, `--quiet=true` and `--quiet=false`.
+- **Invalid flag values.** A value that does not parse for a typed flag is reported in pflag's own words: `invalid argument "abc" for "--timeout" flag: must be an integer` (was `... strconv.ParseInt: parsing "abc": invalid syntax`). The exit code is unchanged.
+- spf13/pflag v1.1.0 also fixes, among others, integer flag bounds on 32-bit platforms and count flags whose parse fails; none changes how s7commctl parses its flags (`make check`).
+- go.yaml.in/yaml/v3, cpuguy83/go-md2man/v2 and gopkg.in/check.v1, listed as outdated by `go list -m -u all`, are requirements of cobra's own module that s7commctl does not build (`go mod why -m`: not needed by the main module); they are not in the binary and stay as cobra requires them.
+
+---
+
 ## v0.14.1
 
 **Date:** 2026-12-14
