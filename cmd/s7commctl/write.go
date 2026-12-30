@@ -11,9 +11,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/model"
+	"github.com/otfabric/go-s7comm/model/codec"
 	"github.com/otfabric/go-s7comm/wire"
 
 	"github.com/otfabric/s7commctl/internal/app/config"
@@ -77,7 +79,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	defer func() { _ = c.Close() }()
 
 	if plan.str {
-		if err := checkStringFits(cmd.Context(), c, area, writeConfig, len(plan.data)-1); err != nil {
+		if err := checkStringFits(cmd.Context(), c, area, writeConfig); err != nil {
 			return err
 		}
 	}
@@ -156,7 +158,7 @@ type writePlan struct {
 	bitValue bool
 	address  string // the address written, as output names it
 	note     string // what the octets are, when that is not plain
-	str      bool   // --type string: the STRING's declared maximum is read first
+	str      bool   // a STRING or WSTRING: its declared maximum is read first
 }
 
 // size is the number of octets written, 1 for a bit write.
@@ -179,8 +181,8 @@ func (p writePlan) noteSuffix() string {
 func planWrite(cfg config.WriteConfig, area model.Area, bitSet bool) (writePlan, error) {
 	typ := strings.ToLower(cfg.Type)
 	element := wire.IsElementArea(byte(area))
-	if element && (bitSet || typ == "string" || typ == "bool") {
-		return writePlan{}, fmt.Errorf("on %s --offset is a %s number and a value is whole elements of two bytes: --bit, --type bool and --type string do not apply", area, elementName(area))
+	if element && (bitSet || typ == "string" || typ == "wstring" || typ == "bool") {
+		return writePlan{}, fmt.Errorf("on %s --offset is a %s number and a value is whole elements of two bytes: --bit, --type bool, --type string and --type wstring do not apply", area, elementName(area))
 	}
 	if bitSet {
 		if typ != "bool" {
@@ -207,6 +209,10 @@ func planWrite(cfg config.WriteConfig, area model.Area, bitSet bool) (writePlan,
 		if n := len(cfg.Value); n > maxStringChars {
 			return writePlan{}, fmt.Errorf("the value has %d octets; an S7 STRING holds at most %d", n, maxStringChars)
 		}
+	case "wstring":
+		if n := utf8.RuneCountInString(cfg.Value); n > codec.MaxWStringLen {
+			return writePlan{}, fmt.Errorf("the value has %d characters; an S7 WSTRING holds at most %d", n, codec.MaxWStringLen)
+		}
 	}
 
 	data, err := validate.ParseTypedValue(cfg.Value, cfg.Type)
@@ -217,38 +223,59 @@ func planWrite(cfg config.WriteConfig, area model.Area, bitSet bool) (writePlan,
 		return writePlan{}, fmt.Errorf("on %s a value is whole %ss of two bytes, got %d bytes", area, elementName(area), len(data))
 	}
 	plan := writePlan{start: cfg.Offset, data: data, bit: -1}
-	if typ == "string" {
-		// Byte 0 of an S7 STRING is its maximum length, which the PLC program
-		// declares. The write reads it, leaves it and writes the current length
-		// (byte 1) and the characters. A negative offset is left for the client
-		// to refuse.
+	if n := lengthBytes(typ); n > 0 {
+		// Byte 0 of an S7 STRING, and the first word of a WSTRING, is its maximum
+		// length, which the PLC program declares. The write reads it, leaves it
+		// and writes the current length, which has the same size, and the
+		// characters. A negative offset is left for the client to refuse.
 		if cfg.Offset >= 0 {
-			plan.start = cfg.Offset + 1
+			plan.start = cfg.Offset + n
 		}
-		plan.data = data[1:]
-		plan.note = "current length and characters of the STRING at " + formatWriteAddress(area, cfg.DBNumber, cfg.Offset)
+		plan.data = data[n:]
+		plan.note = "current length and characters of the " + strings.ToUpper(typ) + " at " + formatWriteAddress(area, cfg.DBNumber, cfg.Offset)
 		plan.str = true
 	}
 	plan.address = formatWriteAddress(area, cfg.DBNumber, plan.start)
 	return plan, nil
 }
 
-// checkStringFits reads byte 0 of the STRING at cfg.Offset, the maximum length
-// the PLC program declares, and refuses a value of n octets that is longer.
-// A read that fails stops the write with its error.
-func checkStringFits(ctx context.Context, c *client.Client, area model.Area, cfg config.WriteConfig, n int) error {
+// lengthBytes is the size of each of the two lengths at the start of a string
+// type, and 0 for the other types.
+func lengthBytes(typ string) int {
+	switch strings.ToLower(typ) {
+	case "string":
+		return 1
+	case "wstring":
+		return 2
+	}
+	return 0
+}
+
+// checkStringFits reads the maximum length of the STRING or WSTRING at cfg.Offset,
+// which the PLC program declares, and refuses a value that is longer. A read that
+// fails stops the write with its error.
+func checkStringFits(ctx context.Context, c *client.Client, area model.Area, cfg config.WriteConfig) error {
+	typ, size := strings.ToUpper(cfg.Type), lengthBytes(cfg.Type)
+	n, unit, where := len(cfg.Value), "octets", "byte 0"
+	if size == 2 {
+		n, unit, where = utf8.RuneCountInString(cfg.Value), "characters", "first word"
+	}
 	at := formatWriteAddress(area, cfg.DBNumber, cfg.Offset)
-	res, err := c.ReadArea(ctx, model.Address{Area: area, DBNumber: cfg.DBNumber, Start: cfg.Offset, Size: 1})
+	res, err := c.ReadArea(ctx, model.Address{Area: area, DBNumber: cfg.DBNumber, Start: cfg.Offset, Size: size})
 	code := codeProtocol
 	if err == nil {
 		code = readStatusCode(res.Status)
 		err = res.Err()
 	}
 	if err != nil {
-		return &ExitError{Code: classify(err, code), Err: fmt.Errorf("write failed: read the maximum length of the STRING at %s: %w", at, err)}
+		return &ExitError{Code: classify(err, code), Err: fmt.Errorf("write failed: read the maximum length of the %s at %s: %w", typ, at, err)}
 	}
-	if limit := int(res.Data[0]); n > limit {
-		return ExitUsage(fmt.Errorf("the value has %d octets and the STRING at %s holds at most %d (its byte 0); nothing was written", n, at, limit))
+	limit := 0
+	for _, b := range res.Data {
+		limit = limit<<8 | int(b)
+	}
+	if n > limit {
+		return ExitUsage(fmt.Errorf("the value has %d %s and the %s at %s holds at most %d (its %s); nothing was written", n, unit, typ, at, limit, where))
 	}
 	return nil
 }
@@ -298,7 +325,7 @@ func writePrompt(cfg config.WriteConfig, area model.Area, plan writePlan) string
 	if len(value) > maxValuePreview {
 		value = value[:maxValuePreview] + "..."
 	}
-	if strings.EqualFold(cfg.Type, "string") {
+	if lengthBytes(cfg.Type) > 0 || strings.EqualFold(cfg.Type, "char") || strings.EqualFold(cfg.Type, "wchar") {
 		value = strconv.Quote(value)
 	}
 	where := "area " + strings.ToUpper(cfg.Area)

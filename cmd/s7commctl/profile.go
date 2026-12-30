@@ -4,9 +4,9 @@ package s7commctl
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +24,11 @@ var profileConfig = config.DefaultProfileConfig()
 var profileCmd = &cobra.Command{
 	Use:   "profile",
 	Short: "Summarize S7 device capabilities and connection profile",
-	Long:  `Probe target for valid rack/slot, then run identify and list blocks to summarize setup support, rack/slot discrimination, identify, and block support.`,
-	RunE:  runProfile,
+	Long: `Probe the target for a valid rack and slot, then read on one connection its identity,
+CPU state, protection level, blocks and diagnostic buffer. It only reads, and reads
+nothing of the memory areas or of the program. A part that the PLC refuses is named
+with the reason.`,
+	RunE: runProfile,
 }
 
 func init() {
@@ -53,7 +56,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout*2) // allow probe + identify + list
+	ctx, cancel := context.WithTimeout(ctx, timeout*2) // for the probe and the profile together
 	defer cancel()
 
 	// Quick probe: limited rack/slot range
@@ -82,18 +85,17 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		recommendedRack, recommendedSlot = firstValid.Rack, firstValid.Slot
 	}
 
-	// Optional: identify and list blocks using first valid
-	var identifyInfo *model.DeviceInfo
-	var blockCount int
-	var identifyOK, blocksOK bool
-	var identifyFieldsFound bool
+	// With a rack and slot, the profile of the controller. A part that could not be
+	// read, or connecting, is in failed with its reason.
+	prof := &client.Profile{}
+	failed := map[string]string{}
 
 	if firstValid != nil {
 		opts := []client.Option{
 			client.WithRackSlot(firstValid.Rack, firstValid.Slot),
 			client.WithTimeout(timeout),
 		}
-		// Each request of identify and the block list is bounded as on the
+		// Each request of the profile is bounded as on the
 		// device commands: --request-timeout, or --timeout when it is not set
 		// (0 or a negative --timeout: no such bound). ctx, the run's bound of
 		// twice --timeout, bounds them too; the earlier deadline ends a request.
@@ -107,19 +109,23 @@ func runProfile(cmd *cobra.Command, args []string) error {
 			opts = append(opts, client.WithDialer(dial))
 		}
 		c := client.New(profileConfig.IP, opts...)
-		if err := c.Connect(ctx); err == nil {
+		if err := c.Connect(ctx); err != nil {
+			failed["connect"] = err.Error()
+		} else {
 			defer func() { _ = c.Close() }()
-			if info, err := c.Identify(ctx); err == nil {
-				identifyInfo = info
-				identifyOK = true
-				identifyFieldsFound = profileHasIdentifyFields(info)
+			if prof, err = c.ReadProfile(ctx); prof == nil {
+				prof = &client.Profile{}
+				failed["connect"] = err.Error()
 			}
-			if blocks, err := c.ListAllBlocks(ctx); err == nil {
-				blockCount = len(blocks)
-				blocksOK = true
+			for part, err := range prof.Errors {
+				failed[string(part)] = err.Error()
 			}
 		}
 	}
+	// The identity counts as read only when nothing of it failed, and so do the blocks.
+	identifyOK := prof.Identity != nil && prof.Errors[client.ProfileIdentity] == nil
+	identifyFieldsFound := identifyOK && profileHasIdentifyFields(prof.Identity)
+	blocksOK := prof.BlockCounts != nil && prof.Errors[client.ProfileBlocks] == nil
 
 	effectivePort := profileConfig.Port
 	if effectivePort == 0 {
@@ -127,7 +133,30 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	}
 	format := strings.ToLower(profileConfig.Format)
 	if format == output.FormatJSON {
-		printProfileJSON(profileConfig.IP, effectivePort, setupSupport, confirmedByQuery, firstValid != nil, recommendedRack, recommendedSlot, identifyInfo, identifyOK, identifyFieldsFound, blockCount, blocksOK)
+		result := profileResult(prof, failed)
+		result["setup_support"] = setupSupport
+		result["rack_slot_confirmed"] = confirmedByQuery
+		result["identify_transport_ok"] = identifyOK
+		result["identify_fields_found"] = identifyFieldsFound
+		result["block_list_support"] = blocksOK
+		if firstValid != nil {
+			result["recommended_rack"], result["recommended_slot"] = recommendedRack, recommendedSlot
+		}
+		if identifyOK {
+			result["identify"] = map[string]any{
+				"cpu_type":    profileStrOrNull(prof.Identity.CPUType),
+				"order":       profileStrOrNull(prof.Identity.OrderNumber),
+				"module_name": profileStrOrNull(prof.Identity.ModuleName),
+			}
+		}
+		if blocksOK {
+			result["block_count"] = len(prof.Blocks)
+		}
+		output.PrintJSON(map[string]any{
+			"target":  map[string]any{"ip": profileConfig.IP, "port": effectivePort},
+			"request": map[string]any{},
+			"result":  result,
+		})
 		return nil
 	}
 
@@ -148,25 +177,79 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		identifyLabel = "partial"
 	}
 	fmt.Println("Identify support:     ", identifyLabel)
-	if identifyInfo != nil {
-		if identifyInfo.CPUType != "" {
-			fmt.Printf("  CPU type:   %s\n", output.Printable(identifyInfo.CPUType))
+	if identifyOK {
+		for _, f := range []struct{ name, value string }{
+			{"CPU type:  ", prof.Identity.CPUType},
+			{"Order:     ", prof.Identity.OrderNumber},
+			{"Module:    ", prof.Identity.ModuleName},
+			{"Firmware:  ", prof.Identity.FWVersion},
+		} {
+			if f.value != "" {
+				fmt.Printf("  %s %s\n", f.name, output.Printable(f.value))
+			}
 		}
-		if identifyInfo.OrderNumber != "" {
-			fmt.Printf("  Order:      %s\n", output.Printable(identifyInfo.OrderNumber))
-		}
-		if identifyInfo.ModuleName != "" {
-			fmt.Printf("  Module:     %s\n", output.Printable(identifyInfo.ModuleName))
-		}
+	}
+	if prof.State != nil {
+		fmt.Println("CPU state:            ", *prof.State)
+	}
+	if prof.Protection != nil {
+		fmt.Println("Protection:           ", *prof.Protection)
 	}
 	fmt.Println("Block list support:   ", yesNo(blocksOK))
 	if blocksOK {
-		fmt.Printf("  Block count: %d\n", blockCount)
+		fmt.Printf("  Block count: %d%s\n", len(prof.Blocks), blockCountText(prof.BlockCounts))
 	} else {
 		fmt.Println("  (command failed or not attempted)")
 	}
+	if prof.Diagnostics != nil && prof.Errors[client.ProfileDiagnostics] == nil {
+		fmt.Println("Diagnostic entries:   ", prof.Diagnostics.TotalCount)
+	}
+	if len(failed) > 0 {
+		fmt.Println("Not read:")
+		for _, part := range slices.Sorted(maps.Keys(failed)) {
+			fmt.Printf("  %s: %s\n", part, output.Printable(failed[part]))
+		}
+	}
 	fmt.Println()
 	return nil
+}
+
+// profileResult is what the profile adds to the summary in JSON: null for a part
+// that was not read, with the reason in errors.
+func profileResult(p *client.Profile, failed map[string]string) map[string]any {
+	result := map[string]any{"cpu_state": nil, "protection_level": nil, "block_counts": nil, "diagnostic": nil, "errors": failed}
+	if p.State != nil {
+		result["cpu_state"] = p.State.String()
+	}
+	if p.Protection != nil {
+		result["protection_level"] = p.Protection.String()
+	}
+	if p.BlockCounts != nil {
+		counts := map[string]int{}
+		for typ, n := range p.BlockCounts {
+			counts[typ.String()] += n
+		}
+		result["block_counts"] = counts
+	}
+	if p.Diagnostics != nil {
+		result["diagnostic"] = output.DiagBufferResultMap(p.Diagnostics)
+	}
+	return result
+}
+
+// blockCountText lists the types that have blocks: " (DB 2, OB 1)".
+func blockCountText(counts map[model.BlockType]int) string {
+	var parts []string
+	for typ, n := range counts {
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", typ, n))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	slices.Sort(parts)
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 func yesNo(b bool) string {
@@ -174,37 +257,6 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-func printProfileJSON(ip string, port int, setupSupport, confirmedByQuery bool, hasRecommended bool, recommendedRack, recommendedSlot int, identifyInfo *model.DeviceInfo, identifyOK, identifyFieldsFound bool, blockCount int, blocksOK bool) {
-	result := map[string]any{
-		"setup_support":         setupSupport,
-		"rack_slot_confirmed":   confirmedByQuery,
-		"identify_transport_ok": identifyOK,
-		"identify_fields_found": identifyFieldsFound,
-		"block_list_support":    blocksOK,
-	}
-	if hasRecommended {
-		result["recommended_rack"] = recommendedRack
-		result["recommended_slot"] = recommendedSlot
-	}
-	if identifyInfo != nil {
-		result["identify"] = map[string]any{
-			"cpu_type":    profileStrOrNull(identifyInfo.CPUType),
-			"order":       profileStrOrNull(identifyInfo.OrderNumber),
-			"module_name": profileStrOrNull(identifyInfo.ModuleName),
-		}
-	}
-	if blocksOK {
-		result["block_count"] = blockCount
-	}
-	out := map[string]any{
-		"target":  map[string]any{"ip": ip, "port": port},
-		"request": map[string]any{},
-		"result":  result,
-	}
-	data, _ := json.MarshalIndent(out, "", "  ")
-	_, _ = fmt.Fprintln(os.Stdout, string(data))
 }
 
 func profileStrOrNull(s string) any {

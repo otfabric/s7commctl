@@ -45,13 +45,13 @@ Other failures print a message on stderr and nothing on stdout. Exception: once 
 | `raw_hex` | string | The data, `""` when there is none |
 | `warnings` | array of strings | Never null |
 | `message` | string | Omitted when empty |
-| `decoded` | array | One value per element with `--type` other than `raw`. `bool` gives at most 64 values, `string` one |
+| `decoded` | array | One value per element with `--type` other than `raw`. `bool` gives at most 64 values, `string` and `wstring` one. Numbers for the integer and float types, strings for the characters, times and dates (README, [Read memory](../README.md#7-read-memory)). `null` for bytes that are no value of the type, `"NaN"`, `"+Inf"` or `"-Inf"` for a float without a number. `lword`, `lint` and `ulint` can be larger than 2^53: read them with a parser that keeps 64-bit integers, or take `raw_hex` |
 
 ### `write`
 
 `request`: connection fields, `area`, `db`, `offset` (as given), `bit` (only with `--bit`), `value` (the first 128 characters, followed by `...` and then `value_truncated: true`).
 
-`result`: `ok` (true), `written`: the octets written, or 1 for a bit write (`--type bool --bit N`). For `--type string` they are the STRING's current-length byte and its characters, written from `offset`+1, so `written` is the value's length plus one; byte 0, the STRING's maximum length, is read before the write and not written. A value longer than that maximum or than 254 octets is refused (exit 2) and nothing is printed on stdout.
+`result`: `ok` (true), `written`: the octets written, or 1 for a bit write (`--type bool --bit N`). For `--type string` they are the STRING's current-length byte and its characters, written from `offset`+1, so `written` is the value's length plus one; byte 0, the STRING's maximum length, is read before the write and not written. For `--type wstring` it is the same with words: `offset`+2, and two octets for each character and for the length. A value longer than that maximum or than 254 octets is refused (exit 2) and nothing is printed on stdout.
 
 ### `identify`
 
@@ -106,6 +106,34 @@ A candidate has `rack`, `slot`, `stage`, `status`, `pdu_size`, `confirmed_by`, `
 | `recommended_rack`, `recommended_slot` | number, only when a rack and slot were found |
 | `identify` | `cpu_type`, `order`, `module_name` (string or null), only when identify returned something |
 | `block_count` | number, only when `block_list_support` is true |
+| `cpu_state`, `protection_level` | string, or null when it was not read (since v0.15.0, as the next three) |
+| `block_counts` | object: the number of blocks by type (`OB`, `DB`, `SDB`, `FC`, `SFC`, `FB`, `SFB`), or null |
+| `diagnostic` | `total_count` and `entries` as in [`diagnostic`](#diagnostic), or null |
+| `errors` | object: for each part that was not read, or not completely, why: `connect`, `identity`, `state`, `protection`, `block-counts`, `blocks`, `diagnostics`. `{}` when all was read |
+
+### `project inspect`
+
+`request`: `paths`. `result`:
+
+| Key | Type |
+|---|---|
+| `sources` | array: `name`, `format` (`tia-source`, `openness-xml`), `tool`, `sha256` (strings), `size` (number) |
+| `types` | array: `name`, `comment`, `members` |
+| `blocks` | array: `name`, `number` (null when it is not known), `access` (`standard`, `optimized`, `unspecified`), `of` (the type a block is declared of, or null), `state` (`declared`, `computed`, `verified`), `size` and `digest` (null without a layout), `title`, `comment`, `notes` (issues), `members` |
+| `tag_tables` | array: `name`, `tags` (`name`, `type`, `address`, `state`, `comment`), `constants` (`name`, `type`, `value`, `comment`) |
+| `issues` | array of what was not understood or left out: `source`, `line`, `in`, `member`, `reason`, `text` |
+
+A member has `name`, `type`, `start`, `comment` and, for a structure, `members`. Arrays are never null, and texts that are not there are `""`.
+
+With `--block`, `request` is `block`, and `result` is that block with `values` in place of `members`, and `truncated` (boolean: there are more than `--limit`). A value has `path`, `type`, `offset` (`"byte.bit"`) and `size` in bytes (both null without a layout), `start`, `start_from` (`block`, `declaration`, `type`, `none`, `unclear`) and `comment`.
+
+### `project validate`
+
+`request`: `paths`. `result`: `ok` (boolean), `sources`, `blocks` (the number of blocks that are `declared`, `computed` and `verified`), `findings` and `notes` (arrays of issues, as above; the `reason` of what does not fit the manifest is `manifest`).
+
+### `project diff`
+
+`request`: `old`, `new`. `result`: `same` (boolean) and `changes`, an array of `change` (`added`, `removed`, `changed`), `path`, `old` and `new`. A path is made of names and field names of go-s7comm's canonical form, such as `blocks/Motor/members/Speed/type/name`, with a name that has a `/` or `"` in quotation marks. Offsets are under `blocks/<name>/layout`. `old` and `new` are the values, of any type; null on the side that has none.
 
 ### `compare read`
 

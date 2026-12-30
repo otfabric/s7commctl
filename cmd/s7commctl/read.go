@@ -13,6 +13,7 @@ import (
 	"github.com/otfabric/s7commctl/internal/app/config"
 	"github.com/otfabric/s7commctl/internal/app/output"
 	"github.com/otfabric/s7commctl/internal/app/validate"
+	"github.com/otfabric/s7commctl/internal/app/value"
 	"github.com/spf13/cobra"
 )
 
@@ -41,6 +42,9 @@ func runRead(cmd *cobra.Command, args []string) error {
 	}
 	warnIfPublicTarget(readConfig.IP, readConfig.Quiet, "verify authorization and network exposure", readConfig.NoExposureWarning)
 
+	if err := value.Check(readConfig.Type); err != nil {
+		return ExitUsage(err)
+	}
 	area, err := validate.ValidateArea(readConfig.Area)
 	if err != nil {
 		return ExitUsage(err)

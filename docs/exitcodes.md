@@ -5,17 +5,23 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 | Code | Kind | Meaning |
 |------|------|---------|
 | 0 | ok | Success |
-| 1 | findings | The operation completed and reports a non-success: `probe` found no valid rack/slot, a short read with `--strict-read`, a `record` run with a failed sample |
+| 1 | findings | The operation completed and reports a non-success: `probe` found no valid rack/slot, a short read with `--strict-read`, a `record` run with a failed sample, `project validate` with a finding, `project diff` with a difference |
 | 2 | usage | Invalid flags (for example a negative `--request-timeout`), missing required arguments, malformed input, an address go-s7comm refuses before sending (negative offset, DB above 65535, a range past the S7ANY address limit), a write without `--dangerous` or aborted at the prompt, `write --type bool` without `--bit`, a `write --type string` value longer than 254 octets or than the STRING's declared maximum |
-| 3 | invalid_input | A request larger than the negotiated PDU |
+| 3 | invalid_input | A request larger than the negotiated PDU; for `project`, a file that is missing, is no export of TIA Portal or is too large, and a manifest that is not well formed or, for `inspect`, does not fit the project |
 | 4 | transport | Connecting failed, the connection is lost (also `record` stopped by `--max-failures` after transport errors), a listener cannot start |
 | 5 | timeout | A deadline passed: connecting took longer than `--timeout`, or one request longer than `--request-timeout` (`--timeout` when it is not set) (also `record` stopped by `--max-failures` when the last failed sample timed out) |
 | 6 | protocol | The PLC refused the request (for example a write to a write-protected DB, item code `0x03`), or a malformed response or protocol failure |
-| 9 | permission | The operating system refused an operation, for example binding port 102 |
+| 9 | permission | The operating system refused an operation, for example binding port 102 or reading a file of a project |
 | 10 | internal | An output file could not be opened or written |
 | 130 | interrupted | SIGINT or SIGTERM before a result. `record` stopped this way ends with 0 |
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
+
+## Change in v0.15.0
+
+| Case | Before | Now |
+|---|---|---|
+| `read` or `record` with a `--type` that does not exist | taken for `raw`; the code of the result | 2, before connecting |
 
 ## Change in v0.11.0
 

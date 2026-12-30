@@ -195,6 +195,10 @@ s7commctl
 ├── compare
 │   └── read
 ├── profile
+├── project
+│   ├── inspect
+│   ├── validate
+│   └── diff
 ├── record
 ├── sniff
 ├── pcap-decode
@@ -319,7 +323,7 @@ Table output includes a **SameAsBaseline** column (baseline/yes/no). Use `--repe
 
 ### 5. Profile (capabilities summary)
 
-Summarize setup support, rack/slot, identify, and block list in one run:
+Find a valid rack and slot, then read identity, CPU state, protection level, blocks and diagnostic buffer in one run. It only reads. A part that the PLC refuses is listed with the reason, and the others are read:
 
 ```bash
 s7commctl profile --ip 192.168.1.10
@@ -355,6 +359,23 @@ Read markers and decode as INT values (with `--format json`, the result includes
 s7commctl read --ip 192.168.1.10 --area M --offset 100 --size 8 --type int
 ```
 
+`--type` of `read`, `write` and `record` takes these types (since v0.15.0; before, `raw`, `bool`, `int`, `dint`, `real` and `string`, and for `read` also `byte`, `word` and `dword`). What `read` shows for a value, `write` takes:
+
+| Type | Bytes | A value looks like |
+|---|---|---|
+| `byte`, `word`, `dword`, `lword` | 1, 2, 4, 8 | `258` or `0x0102` |
+| `sint`, `int`, `dint`, `lint`; `usint`, `uint`, `udint`, `ulint` | 1, 2, 4, 8 | `-2` |
+| `real`, `lreal` | 4, 8 | `1.5`, also `NaN` and `+Inf` |
+| `char`, `wchar` | 1, 2 | `A`; as `char` one ASCII character |
+| `s5time`, `time`, `ltime` | 2, 4, 8 | `1h2m3.5s`, `250ms` |
+| `date` | 2 | `2026-12-30` |
+| `tod`, `ltod` (time of day) | 4, 8 | `12:34:56.789` |
+| `dt` (DATE_AND_TIME), `dtl`, `ldt` | 8, 12, 8 | `2026-12-30T12:34:56.789`, without a time zone, as in the PLC |
+| `string`, `wstring` | declared length + 2, 2 × declared length + 4 | `text` |
+| `bool` | one bit each | `true` |
+
+`--size` counts bytes, and `read` shows every whole value in them. Bytes that are no value of the type, such as a `date` in month 13, are shown as invalid (`null` in JSON). `write` refuses a value that the type cannot hold exactly; `real` and `lreal` take the nearest number.
+
 ### 8. Write memory safely
 
 Write requires explicit dangerous mode. Without force, a confirmation prompt on stderr names what is written and where: the length, type and value, the address (`DB1.DBB0`), area, DB, offset (and bit), the IP and port, and the rack and slot or TSAPs. Values can come from `S7COMMCTL_*` variables, so read it before you type `yes`.
@@ -364,8 +385,9 @@ s7commctl write --ip 192.168.1.10 --area DB --db 1 --offset 0 --type int --value
 ```
 
 - `--type bool --bit N` (N 0-7) writes one bit, the bit address offset·8+N: `--area Q --offset 0 --bit 3` sets `Q0.3` and leaves the other seven bits of `QB0` unchanged. The success line names the bit (`DB1.DBX4.3`, `Q0.3`).
-- `--type bool` without `--bit` is a usage error (exit 2) before the prompt and before connecting. To write a whole byte, use `--type raw` with one octet (`--value 01`); there is no `--type byte`.
+- `--type bool` without `--bit` is a usage error (exit 2) before the prompt and before connecting. To write a whole byte, use `--type byte`, or `--type raw` with one octet (`--value 01`).
 - `--type string` first reads byte 0 of the STRING at `--offset`, the maximum length the PLC program declares, then writes the current length (byte 1) and the characters from `--offset`+1 and leaves byte 0 unchanged. A value longer than that maximum is refused with exit 2 and nothing is written; a value longer than 254 octets (an S7 STRING's limit) is refused with exit 2 before the prompt and before connecting. When byte 0 cannot be read, the write stops with that error and its exit code (4 when the connection is lost, 6 when the PLC refuses the read) and nothing is written.
+- `--type wstring` does the same with a WSTRING, whose two lengths are words and count characters (at most 16382).
 - Byte writes are labelled as bytes in the success line: `DB1.DBB0`, `MB100`, `QB4`.
 
 Non-interactive (automation):
@@ -450,6 +472,23 @@ Run a deterministic replay endpoint with scripted response frames (hex TPKT, one
 s7commctl replay --script replay.hex --format jsonl
 ```
 
+### 17. Read a TIA Portal project, offline
+
+Which value lies at which offset is in the engineering project. `project` reads the files that TIA Portal exports ("Generate source from blocks", or the XML of TIA Portal Openness) and needs no PLC and no Siemens software:
+
+```bash
+s7commctl project inspect ./export
+s7commctl project inspect ./export --block Motor
+s7commctl project validate ./export --manifest motor.json
+s7commctl project diff ./export-old ./export-new
+```
+
+- `inspect --block` lists each value with its offset, type and start value: what `read --db`, `--offset` and `--type` need.
+- Offsets exist only for blocks with **standard** access. With optimized access, the default of the S7-1200 and S7-1500, classic S7 cannot read a block, and it is shown without offsets.
+- The offsets are computed from the declaration. A manifest with the offsets that TIA Portal shows verifies them, and gives block numbers that source files lack. For an S7-300 or S7-400 it also says the CPU family, without which there are no offsets: `{"format": "s7-manifest/1", "source": "…", "family": "S7-300", "blocks": {}}`.
+- `diff` ends with exit 1 when anything differs, moved offsets included.
+- None of this says that a PLC runs this project.
+
 ## Reaching the PLC: proxy and source address
 
 Every command that connects to a PLC (`identify`, `read`, `write`, `list`, `block`, `blocks`, `diagnostic`, `fingerprint`, `scan`, `record`, `probe rackslot`, `compare read`, `profile` and `discover`) accepts two flags for how the TCP connection is opened:
@@ -499,7 +538,7 @@ s7commctl identify
 - Read operations are default-safe
 - Write operations require `--dangerous`
 - Interactive confirmation is required unless `--force` is set; the prompt names the target, the address and the value
-- `--type bool` writes one bit and requires `--bit`; `--type string` reads the STRING's declared maximum first and refuses a longer value
+- `--type bool` writes one bit and requires `--bit`; `--type string` reads the STRING's declared maximum first and refuses a longer value, and so does `--type wstring`
 - Text the PLC supplies (CPU type, order number, module name, firmware) is printed with non-printable characters escaped as `\xNN` in text, table and `--quiet` output, so the output shows them rather than passing them on; JSON escapes them as JSON does
 - `fingerprint` and `diagnostic` report a protection level they could not read as unknown (`null` in JSON, with `protection_error`), never as "No Protection"
 - `sniff` and `replay` listen on 127.0.0.1 unless `--listen` names another address

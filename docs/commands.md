@@ -318,7 +318,7 @@ Probe a specific IP for valid Siemens S7 rack/slot pairs.
 
 ## `s7commctl profile`
 
-Probe target for valid rack/slot, then run identify and list blocks to summarize setup support, rack/slot discrimination, identify, and block support.
+Probe the target for a valid rack and slot, then read on one connection its identity, CPU state, protection level, blocks and diagnostic buffer. It only reads, and reads nothing of the memory areas or of the program. A part that the PLC refuses is named with the reason.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -330,6 +330,58 @@ Probe target for valid rack/slot, then run identify and list blocks to summarize
 | `--request-timeout` | int | Timeout in milliseconds for each request after connecting, within the bound of the whole run (not set: --timeout; 0: no bound per request, with --source-addr or --proxy --timeout plus 100 ms) [env: S7COMMCTL_REQUEST_TIMEOUT] |
 | `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
 | `--timeout` | int | Timeout in milliseconds for each probe, connecting, and each request when --request-timeout is not set; the whole run is bounded by twice this (0: 5 s, no bound per request) [env: S7COMMCTL_TIMEOUT] (default 5000) |
+
+## `s7commctl project`
+
+Read exports of a TIA Portal project, offline
+
+Subcommands: `project inspect`, `project validate`, `project diff`.
+
+These commands read the data blocks, types and tags of a PLC project from the files that TIA Portal exports: source files (`.db`, `.udt`, `.scl`) and the XML of TIA Portal Openness. They read the given files, connect to nothing, change nothing and run nothing of the program. They do not say whether a PLC runs this project. The reader is go-s7comm's package `project`, which is experimental; its [documentation](https://pkg.go.dev/github.com/otfabric/go-s7comm/project) has the limits and the format of a manifest.
+
+## `s7commctl project inspect`
+
+Show the blocks, types and tags of a project
+
+`s7commctl project inspect PATH...`
+
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+
+The state of a block says how its offsets are known: `declared` (there are none: optimized access, or the files do not say enough), `computed` (by the rules of Siemens for standard access, confirmed by nothing) or `verified` (a manifest gives them as TIA Portal shows them).
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--block` | string | Show the values of this data block, with their offsets when they are known |
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
+| `--limit` | int | Most values to show with --block (0: all) (default 10000) |
+| `--manifest` | string | Path to an s7-manifest/1 file: the CPU family, and the numbers and offsets of blocks as TIA Portal shows them |
+
+## `s7commctl project validate`
+
+Check that a project was understood, and fits a manifest
+
+`s7commctl project validate PATH...`
+
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+
+A finding is something that was not understood, does not fit together, or is not what the manifest says; the exit code is then 1. A note is no finding: a program that is left out, a type of the controller, know-how protection, optimized access, or a source that does not say which access a block has.
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
+| `--manifest` | string | Path to an s7-manifest/1 file, whose numbers, sizes and offsets are compared with the project |
+
+## `s7commctl project diff`
+
+Compare two exports of a project
+
+`s7commctl project diff OLD NEW`
+
+OLD and NEW are each a file that TIA Portal exported, or a directory with all files of one controller. Compared are blocks, types, tags, constants, their comments and attributes, what was not understood, and the offsets of the blocks with standard access; not which files they come from. The order of members shows in the offsets only. The exit code is 1 when anything differs, and 0 when nothing does.
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
 
 ## `s7commctl read`
 
@@ -358,7 +410,7 @@ Read data from an S7 device
 | `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
 | `--strict-read` | bool | Fail when status is not success (e.g. short-read, empty-read) [env: S7COMMCTL_STRICT_READ] |
 | `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
-| `--type` | string | Data type [env: S7COMMCTL_TYPE] (default "raw") |
+| `--type` | string | Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring [env: S7COMMCTL_TYPE] (default "raw") |
 
 ## `s7commctl record`
 
@@ -390,7 +442,7 @@ Record periodic S7 reads to a local file
 | `--slot` | int | PLC slot number [env: S7COMMCTL_SLOT] (default 1) |
 | `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
 | `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
-| `--type` | string | Data type [env: S7COMMCTL_TYPE] (default "raw") |
+| `--type` | string | Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring [env: S7COMMCTL_TYPE] (default "raw") |
 
 ## `s7commctl replay`
 
@@ -495,5 +547,5 @@ Write data to an S7 device
 | `--slot` | int | PLC slot number [env: S7COMMCTL_SLOT] (default 1) |
 | `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
 | `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
-| `--type` | string | Data type (default "raw") |
+| `--type` | string | Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring (default "raw") |
 | `--value` | string | Value to write |

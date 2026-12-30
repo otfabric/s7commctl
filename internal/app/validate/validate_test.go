@@ -188,7 +188,7 @@ func TestParseTypedValue_String(t *testing.T) {
 func TestParseTypedValue_OutOfRange(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"maybe", "bool"}, {"40000", "int"}, {"x", "int"}, {"3000000000", "dint"}, {"x", "dint"},
-		{"1e99", "real"}, {"x", "real"}, {"1", "lreal"},
+		{"1e99", "real"}, {"x", "real"}, {"1", "real64"},
 	} {
 		if _, err := ParseTypedValue(tc[0], tc[1]); err == nil {
 			t.Errorf("ParseTypedValue(%q, %q) accepted", tc[0], tc[1])

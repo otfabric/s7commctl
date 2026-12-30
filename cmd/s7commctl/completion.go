@@ -7,13 +7,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otfabric/s7commctl/internal/app/value"
 	"github.com/otfabric/s7commctl/internal/cli"
 )
 
 // Completion enum sets for flags (read-only; used by shell completion).
 var (
 	completionAreas      = []string{"DB", "I", "Q", "M", "T", "C", "DATA_RECORD", "S7200AO", "IEC_COUNTER_200", "IEC_TIMER_200"}
-	completionDataTypes  = []string{"raw", "bool", "int", "dint", "real", "string"}
+	completionDataTypes  = value.Names()
 	completionBlockTypes = []string{"OB", "DB", "FC", "FB", "SFC", "SFB"}
 	completionFormats    = []string{"json", "table", "text", "plain", "hex", "jsonl", "spans"}
 	completionConfirm    = []string{"szl", "cpu-state", "any"}
