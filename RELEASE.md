@@ -2,7 +2,6 @@
 
 ## v0.15.0
 
-**Status:** draft
 **Date:** 2026-12-30
 **Previous release:** v0.14.2
 
@@ -14,7 +13,7 @@ Values of 28 S7 data types in `read`, `write` and `record`, commands that read T
 
 ### Added
 
-- **`--type` takes 28 data types** and `raw`: `byte`, `word`, `dword`, `lword`, the signed and unsigned integers of 8 to 64 bits, `real`, `lreal`, `char`, `wchar`, `s5time`, `time`, `ltime`, `date`, `tod`, `ltod`, `dt`, `dtl`, `ldt`, `string`, `wstring` and `bool`. `write` takes what `read` shows, and refuses a value that the type cannot hold exactly. The README has a table of them. The formats are those of go-s7comm's package `model/codec`; no other implementation has checked those that go-s7comm's INTEROPERABILITY.md does not list.
+- **`--type` takes 28 data types** and `raw`: `byte`, `word`, `dword`, `lword`, the signed and unsigned integers of 8 to 64 bits, `real`, `lreal`, `char`, `wchar`, `s5time`, `time`, `ltime`, `date`, `tod`, `ltod`, `dt`, `dtl`, `ldt`, `string`, `wstring` and `bool`. `write` takes what `read` shows, and refuses a value that the type cannot hold exactly; `real` and `lreal` take the nearest number. The README has a table of them. The formats are those of go-s7comm's package `model/codec`; no other implementation has checked those that go-s7comm's INTEROPERABILITY.md does not list.
 - **`write --type wstring`** reads the maximum length that the PLC program declares, keeps it and refuses a longer value, as `--type string` does.
 - **`project inspect`, `validate` and `diff`** read data blocks, types, tags and constants from the files that TIA Portal exports (`.db`, `.udt`, `.scl`, Openness XML), offline: the values of a block with their offsets, what was not understood, a comparison with the offsets that TIA Portal shows, and the differences between two exports, moved offsets included. They are built on go-s7comm's package `project`, which is experimental: their output can change in a minor release.
 - **`profile`** also reads the CPU state, the protection level, the number of blocks of each type and the diagnostic buffer, and names each part that it could not read with the reason. In JSON: `cpu_state`, `protection_level`, `block_counts`, `diagnostic`, `errors`. All fields it had are there as before.
