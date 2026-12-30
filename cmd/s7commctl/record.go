@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/otfabric/go-s7comm/client"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/otfabric/s7commctl/internal/app/config"
 	"github.com/otfabric/s7commctl/internal/app/validate"
+	"github.com/otfabric/s7commctl/internal/app/value"
 	"github.com/spf13/cobra"
 )
 
@@ -25,7 +27,7 @@ type recordConfig struct {
 	DBNumber int    `flag:"db" env:"S7COMMCTL_DB" desc:"Data block number"`
 	Offset   int    `flag:"offset" env:"S7COMMCTL_OFFSET" desc:"Byte offset (on T and C: element number)"`
 	Size     int    `flag:"size" env:"S7COMMCTL_SIZE" desc:"Number of bytes per sample (on T and C: elements of two bytes)"`
-	Type     string `flag:"type" env:"S7COMMCTL_TYPE" desc:"Data type"`
+	Type     string `flag:"type" env:"S7COMMCTL_TYPE" desc:"Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring"`
 	EveryMS  int    `flag:"every-ms" env:"S7COMMCTL_EVERY_MS" desc:"Sampling interval in milliseconds"`
 	Count    int    `flag:"count" env:"S7COMMCTL_COUNT" desc:"Number of samples (0 = run until interrupted)"`
 	Output   string `flag:"output" env:"S7COMMCTL_OUTPUT" desc:"Output file path"`
@@ -72,6 +74,9 @@ func runRecord(cmd *cobra.Command, args []string) error {
 	warnIfPublicTarget(recConfig.IP, recConfig.Quiet, "verify authorization and network exposure", recConfig.NoExposureWarning)
 	if recConfig.Size <= 0 {
 		return ExitUsage(fmt.Errorf("size must be > 0"))
+	}
+	if err := value.Check(recConfig.Type); err != nil {
+		return ExitUsage(err)
 	}
 	if recConfig.EveryMS <= 0 {
 		return ExitUsage(fmt.Errorf("every-ms must be > 0"))
@@ -190,33 +195,11 @@ func writeSample(w io.Writer, format, dataType string, sampleIdx int, result *cl
 				record["message"] = result.Message
 			}
 		}
-		if dataType != "raw" && len(data) > 0 {
-			record["decoded"] = outputValue(data, dataType)
+		if !strings.EqualFold(dataType, value.Raw) && len(data) > 0 {
+			record["decoded"] = value.First(data, dataType)
 		}
 		line, _ := json.Marshal(record)
 		_, err := fmt.Fprintln(w, string(line))
 		return err
 	}
-}
-
-func outputValue(data []byte, dataType string) any {
-	switch dataType {
-	case "bool":
-		return model.DecodeBool(data, 0)
-	case "int":
-		if len(data) >= 2 {
-			return model.DecodeInt(data[:2])
-		}
-	case "dint":
-		if len(data) >= 4 {
-			return model.DecodeDInt(data[:4])
-		}
-	case "real":
-		if len(data) >= 4 {
-			return model.DecodeReal(data[:4])
-		}
-	case "string":
-		return model.DecodeString(data)
-	}
-	return nil
 }

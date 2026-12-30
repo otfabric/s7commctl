@@ -1,5 +1,40 @@
 # s7commctl Releases
 
+## v0.15.0
+
+**Status:** draft
+**Date:** 2026-12-30
+**Previous release:** v0.14.2
+
+Values of 28 S7 data types in `read`, `write` and `record`, commands that read TIA Portal exports offline, and a fuller `profile`. Built on go-s7comm v0.28.0 (was v0.27.0; go-s7comm RELEASE.md, v0.28.0).
+
+### Breaking
+
+- **`read` and `record` refuse a `--type` that does not exist** with exit 2, before connecting. They took it for `raw` without saying so: `--type dnit` printed bytes. Who notices: a script with a mistyped `--type`. `write` refused it before too. Upper and lower case are the same, now in `record` as well.
+
+### Added
+
+- **`--type` takes 28 data types** and `raw`: `byte`, `word`, `dword`, `lword`, the signed and unsigned integers of 8 to 64 bits, `real`, `lreal`, `char`, `wchar`, `s5time`, `time`, `ltime`, `date`, `tod`, `ltod`, `dt`, `dtl`, `ldt`, `string`, `wstring` and `bool`. `write` takes what `read` shows, and refuses a value that the type cannot hold exactly. The README has a table of them. The formats are those of go-s7comm's package `model/codec`; no other implementation has checked those that go-s7comm's INTEROPERABILITY.md does not list.
+- **`write --type wstring`** reads the maximum length that the PLC program declares, keeps it and refuses a longer value, as `--type string` does.
+- **`project inspect`, `validate` and `diff`** read data blocks, types, tags and constants from the files that TIA Portal exports (`.db`, `.udt`, `.scl`, Openness XML), offline: the values of a block with their offsets, what was not understood, a comparison with the offsets that TIA Portal shows, and the differences between two exports, moved offsets included. They are built on go-s7comm's package `project`, which is experimental: their output can change in a minor release.
+- **`profile`** also reads the CPU state, the protection level, the number of blocks of each type and the diagnostic buffer, and names each part that it could not read with the reason. In JSON: `cpu_state`, `protection_level`, `block_counts`, `diagnostic`, `errors`. All fields it had are there as before.
+
+### Changed
+
+- **`profile` asks for the number of blocks first**, and then only for the lists of the types that have any. Before, a PLC that refuses the list of a type without blocks was reported without block list support. A PLC that refuses the block counts now is. `identify` is there only when all of it was read, as before.
+- `record --type byte`, `word` and `dword` have a value in `decoded`, which was null.
+
+### Fixed
+
+- **`read --type real --format json` printed nothing** when one of the values was NaN or infinite: JSON has no such numbers. They are now the strings `"NaN"`, `"+Inf"` and `"-Inf"`. `record --type real` wrote an empty line for such a sample.
+
+### Tests
+
+- Every type from bytes to output and back, a fuzz target for that (`FuzzValues`), the `project` commands on exports written for the tests, and `profile` with refused parts.
+- docsync v0.6.1 (was v0.4.0), which knows draft release notes.
+
+---
+
 ## v0.14.2
 
 **Date:** 2026-12-15

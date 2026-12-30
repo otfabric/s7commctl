@@ -13,6 +13,8 @@ import (
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/model"
+
+	"github.com/otfabric/s7commctl/internal/app/value"
 )
 
 const (
@@ -386,7 +388,7 @@ func FormatReadResult(result *client.ReadResult, dataType, format string, meta *
 			res["message"] = result.Message
 		}
 		if len(data) > 0 && strings.ToLower(dataType) != "raw" {
-			if decoded := decodeValuesForJSON(data, dataType); len(decoded) > 0 {
+			if decoded := value.JSON(data, dataType); len(decoded) > 0 {
 				res["decoded"] = decoded
 			}
 		}
@@ -436,97 +438,8 @@ func FormatReadResult(result *client.ReadResult, dataType, format string, meta *
 	}
 }
 
-// decodeValuesForJSON returns decoded values for JSON result.decoded (one value per element for typed reads).
-func decodeValuesForJSON(data []byte, dataType string) []any {
-	var out []any
-	switch strings.ToLower(dataType) {
-	case "bool":
-		for i := 0; i < len(data)*8 && i < 64; i++ {
-			out = append(out, model.DecodeBool(data, i))
-		}
-	case "byte":
-		for _, b := range data {
-			out = append(out, int(b))
-		}
-	case "int":
-		for i := 0; i+2 <= len(data); i += 2 {
-			out = append(out, model.DecodeInt(data[i:i+2]))
-		}
-	case "word":
-		for i := 0; i+2 <= len(data); i += 2 {
-			out = append(out, model.DecodeWord(data[i:i+2]))
-		}
-	case "dint":
-		for i := 0; i+4 <= len(data); i += 4 {
-			out = append(out, model.DecodeDInt(data[i:i+4]))
-		}
-	case "dword":
-		for i := 0; i+4 <= len(data); i += 4 {
-			out = append(out, model.DecodeDWord(data[i:i+4]))
-		}
-	case "real":
-		for i := 0; i+4 <= len(data); i += 4 {
-			out = append(out, model.DecodeReal(data[i:i+4]))
-		}
-	case "string":
-		if s := model.DecodeString(data); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 func FormatReadData(data []byte, dataType, format string) string {
-	// Interpret data based on type
-	var interpreted string
-	switch strings.ToLower(dataType) {
-	case "bool":
-		var vals []string
-		for i := 0; i < len(data)*8; i++ {
-			vals = append(vals, fmt.Sprintf("bit %d: %v", i, model.DecodeBool(data, i)))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "byte":
-		var vals []string
-		for i, b := range data {
-			vals = append(vals, fmt.Sprintf("[%d]: %d (0x%02X)", i, b, b))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "int":
-		var vals []string
-		for i := 0; i+2 <= len(data); i += 2 {
-			vals = append(vals, fmt.Sprintf("[%d]: %d", i/2, model.DecodeInt(data[i:i+2])))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "word":
-		var vals []string
-		for i := 0; i+2 <= len(data); i += 2 {
-			vals = append(vals, fmt.Sprintf("[%d]: %d (0x%04X)", i/2, model.DecodeWord(data[i:i+2]), model.DecodeWord(data[i:i+2])))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "dint":
-		var vals []string
-		for i := 0; i+4 <= len(data); i += 4 {
-			vals = append(vals, fmt.Sprintf("[%d]: %d", i/4, model.DecodeDInt(data[i:i+4])))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "dword":
-		var vals []string
-		for i := 0; i+4 <= len(data); i += 4 {
-			vals = append(vals, fmt.Sprintf("[%d]: %d (0x%08X)", i/4, model.DecodeDWord(data[i:i+4]), model.DecodeDWord(data[i:i+4])))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "real":
-		var vals []string
-		for i := 0; i+4 <= len(data); i += 4 {
-			vals = append(vals, fmt.Sprintf("[%d]: %g", i/4, model.DecodeReal(data[i:i+4])))
-		}
-		interpreted = strings.Join(vals, "\n")
-	case "string":
-		interpreted = fmt.Sprintf("%q", model.DecodeString(data))
-	default: // raw
-		interpreted = ""
-	}
+	interpreted := value.Text(data, dataType)
 
 	switch format {
 	case FormatJSON:

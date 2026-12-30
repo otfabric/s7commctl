@@ -206,7 +206,7 @@ type ReadConfig struct {
 	DBNumber   int    `flag:"db" env:"S7COMMCTL_DB" desc:"Data block number"`
 	Offset     int    `flag:"offset" env:"S7COMMCTL_OFFSET" desc:"Byte offset (on T and C: element number)"`
 	Size       int    `flag:"size" env:"S7COMMCTL_SIZE" desc:"Number of bytes (on T and C: elements of two bytes)"`
-	Type       string `flag:"type" env:"S7COMMCTL_TYPE" desc:"Data type"`
+	Type       string `flag:"type" env:"S7COMMCTL_TYPE" desc:"Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring"`
 	Format     string `flag:"format" env:"S7COMMCTL_FORMAT" desc:"Output format"`
 	StrictRead bool   `flag:"strict-read" env:"S7COMMCTL_STRICT_READ" desc:"Fail when status is not success (e.g. short-read, empty-read)"`
 }
@@ -222,7 +222,7 @@ type WriteConfig struct {
 	DBNumber  int    `flag:"db" env:"S7COMMCTL_DB" desc:"Data block number"`
 	Offset    int    `flag:"offset" env:"S7COMMCTL_OFFSET" desc:"Byte offset (on T and C: element number)"`
 	Value     string `flag:"value" desc:"Value to write"`
-	Type      string `flag:"type" desc:"Data type"`
+	Type      string `flag:"type" desc:"Data type: raw, bool, byte, word, dword, lword, sint, usint, int, uint, dint, udint, lint, ulint, real, lreal, char, wchar, s5time, time, ltime, date, tod, ltod, dt, dtl, ldt, string, wstring"`
 	Bit       int    `flag:"bit" desc:"Bit 0-7 of the byte at --offset: the one bit --type bool writes (required with --type bool)"`
 	Format    string `flag:"format" env:"S7COMMCTL_FORMAT" desc:"Output format: text, json"`
 	Dangerous bool   `flag:"dangerous" desc:"Confirm write operation"`

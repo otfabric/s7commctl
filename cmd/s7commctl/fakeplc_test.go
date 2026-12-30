@@ -318,16 +318,21 @@ func (p *fakePLC) handleWrite(ref uint16, param, data []byte) []byte {
 	return ackData(ref, 0, 0, []byte{wire.FuncWriteVar, 1}, []byte{ret})
 }
 
+// fakeBlockCounts is the key of the block counts, which have no SZL.
+const fakeBlockCounts = 0xFFF0
+
 // handleUserdata answers a user data request as an S7-300 does: SZL reads
 // (CPU functions) and block lists and block info (block functions). The
 // test hook p.szl answers all of them; block functions use SZLBlockList
-// (index: the block type) and SZLBlockInfo as keys.
+// (index: the block type), SZLBlockInfo and fakeBlockCounts as keys.
 func (p *fakePLC) handleUserdata(ref uint16, param, data []byte) []byte {
 	group, sub := param[5]&0x0f, param[6]
 	var id, index uint16
 	switch {
 	case group == wire.UserdataGroupCPU && sub == wire.UserdataSZL && len(data) >= 8:
 		id, index = binary.BigEndian.Uint16(data[4:6]), binary.BigEndian.Uint16(data[6:8])
+	case group == wire.UserdataGroupBlock && sub == wire.UserdataBlockCount:
+		id = fakeBlockCounts
 	case group == wire.UserdataGroupBlock && sub == wire.UserdataBlockList && len(data) >= 6:
 		id, index = wire.SZLBlockList, uint16(data[5])
 	case group == wire.UserdataGroupBlock && sub == wire.UserdataBlockInfo && len(data) >= 12:
@@ -418,6 +423,8 @@ func defaultSZL(id, index uint16) fakeReply {
 		return fakeReply{data: protectionSZL(3)}
 	case wire.SZLDiagBuffer:
 		return fakeReply{data: szlList(20, []byte{0x4A, 0x01, 0x02, 0x03}, []byte{0x4B, 0x02, 0x04, 0x05})}
+	case fakeBlockCounts:
+		return fakeReply{data: []byte{0x30, wire.BlockTypeOB, 0, 0, 0x30, wire.BlockTypeDB, 0, 2}}
 	case wire.SZLBlockList:
 		if index == wire.BlockTypeDB {
 			return fakeReply{data: []byte{0, 1, 0x22, 0x05, 0, 2, 0x22, 0x05}}

@@ -688,29 +688,6 @@ func TestWriteSample(t *testing.T) {
 	}
 }
 
-func TestOutputValue(t *testing.T) {
-	for _, tc := range []struct {
-		data []byte
-		typ  string
-		want any
-	}{
-		{[]byte{0x01}, "bool", true},
-		{[]byte{0x00}, "bool", false},
-		{[]byte{0xFF, 0xFE}, "int", int16(-2)},
-		{[]byte{0x01}, "int", nil},
-		{[]byte{0, 1, 0, 0}, "dint", int32(65536)},
-		{[]byte{0, 1}, "dint", nil},
-		{[]byte{0x3F, 0x80, 0, 0}, "real", float32(1)},
-		{[]byte{0x3F}, "real", nil},
-		{[]byte{4, 2, 'o', 'k'}, "string", "ok"},
-		{[]byte{1}, "unknown", nil},
-	} {
-		if got := outputValue(tc.data, tc.typ); got != tc.want {
-			t.Errorf("outputValue(% X, %q) = %v, want %v", tc.data, tc.typ, got, tc.want)
-		}
-	}
-}
-
 func TestVersion(t *testing.T) {
 	const sha = "1802d0f9afe8642d1e278120b76fcdfac967cb9e"
 	t.Cleanup(func() { SetBuildInfo("", "", "", "") })

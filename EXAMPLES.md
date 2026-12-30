@@ -364,7 +364,7 @@ s7commctl fingerprint --ip 192.168.0.1 --format json
 
 ## Profile
 
-Capabilities summary (setup + identify + list blocks). Fast way to see what the target supports.
+Capabilities summary (setup, identity, state, protection, blocks, diagnostics). Fast way to see what the target supports.
 
 ```bash
 s7commctl profile --ip 192.168.0.1
@@ -485,6 +485,46 @@ Rack  Slot  Status         Returned  SameAsBaseline  Error
     "port": 102
   }
 }
+```
+
+---
+
+## Project (TIA Portal exports, offline)
+
+These commands need no device. The output is of the export of a public example project ([Smart_Factory](https://github.com/asier-vega-gutierrez/Smart_Factory)).
+
+```bash
+s7commctl project inspect ./export
+s7commctl project inspect ./export --block DB_AI
+s7commctl project validate ./export
+s7commctl project diff ./export-old ./export-new; echo $?
+```
+
+**Example output (inspect --block DB_AI, shortened):**
+
+```
+DB_AI DB8, standard access, computed, 48 bytes
+
+OFFSET  TYPE  PATH                 START  COMMENT
+0.0     Real  ina_InductiveResult
+4.0     Real  ina_1
+8.0     Real  ina_BaseAxis
+12.0    Real  ina_Arm1Axis
+16.0    Real  ina_Arm2Axis
+20.0    Real  ina_Arm3Axis
+...
+```
+
+The values of the block, for scripts:
+
+```bash
+s7commctl project inspect ./export --block DB_AI --format json | jq -r '.result.values[] | [.offset, .type, .path] | @tsv'
+```
+
+Which offsets moved between two exports:
+
+```bash
+s7commctl project diff ./export-old ./export-new --format json | jq -r '.result.changes[] | select(.path | contains("/layout/offsets/")) | "\(.path) \(.old) -> \(.new)"'
 ```
 
 ---

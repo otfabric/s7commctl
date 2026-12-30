@@ -7,8 +7,10 @@ package e2e
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -87,5 +89,29 @@ func TestRequestTimeoutFromTheEnvironment(t *testing.T) {
 	}
 	if !strings.Contains(output, "request-timeout must be >= 0 (0: no bound per request), got -1") {
 		t.Fatalf("output does not name --request-timeout:\n%s", output)
+	}
+}
+
+// The project commands work on files alone: exit code 1 for a difference, 3 for a
+// file that is no export.
+func TestProjectDiff(t *testing.T) {
+	const block = "DATA_BLOCK \"Motor\"\n{ S7_Optimized_Access := 'FALSE' }\nVERSION : 0.1\nNON_RETAIN\n   STRUCT\n      Count : %s;\n      Speed : Int;\n   END_STRUCT;\n\n\nBEGIN\n\nEND_DATA_BLOCK\n"
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	before, after := file("before.db", fmt.Sprintf(block, "Int")), file("after.db", fmt.Sprintf(block, "DInt"))
+	if output, code := run(t, "project", "diff", before, before); code != 0 || !strings.Contains(output, "No differences") {
+		t.Errorf("the same: exit %d\n%s", code, output)
+	}
+	if output, code := run(t, "project", "diff", before, after); code != 1 || !strings.Contains(output, "~ blocks/Motor/layout/offsets/Speed: 2.0 -> 4.0") {
+		t.Errorf("a difference: exit %d\n%s", code, output)
+	}
+	if output, code := run(t, "project", "validate", file("bad.db", "no export")); code != 3 {
+		t.Errorf("no export: exit %d\n%s", code, output)
 	}
 }

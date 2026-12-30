@@ -13,6 +13,8 @@ import (
 
 	"github.com/otfabric/go-s7comm/model"
 	"github.com/otfabric/go-s7comm/wire"
+
+	"github.com/otfabric/s7commctl/internal/app/value"
 )
 
 func ValidateIP(ip string) error {
@@ -177,40 +179,11 @@ func ParseHexBytes(s string) ([]byte, error) {
 	return result, nil
 }
 
-func ParseTypedValue(value, dataType string) ([]byte, error) {
-	switch strings.ToLower(dataType) {
-	case "raw":
-		return ParseHexBytes(value)
-	case "bool":
-		b, err := strconv.ParseBool(value)
-		if err != nil {
-			return nil, err
-		}
-		if b {
-			return []byte{1}, nil
-		}
-		return []byte{0}, nil
-	case "int":
-		v, err := strconv.ParseInt(value, 0, 16)
-		if err != nil {
-			return nil, err
-		}
-		return model.EncodeInt(int16(v)), nil
-	case "dint":
-		v, err := strconv.ParseInt(value, 0, 32)
-		if err != nil {
-			return nil, err
-		}
-		return model.EncodeDInt(int32(v)), nil
-	case "real":
-		v, err := strconv.ParseFloat(value, 32)
-		if err != nil {
-			return nil, err
-		}
-		return model.EncodeReal(float32(v)), nil
-	case "string":
-		return model.EncodeString(value, len(value)+2), nil
-	default:
-		return nil, fmt.Errorf("unsupported type: %s", dataType)
+// ParseTypedValue returns the bytes of a value of --value: hexadecimal octets for
+// raw, and otherwise what value.Encode takes.
+func ParseTypedValue(text, dataType string) ([]byte, error) {
+	if strings.EqualFold(dataType, value.Raw) {
+		return ParseHexBytes(text)
 	}
+	return value.Encode(text, dataType)
 }

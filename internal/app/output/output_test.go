@@ -13,6 +13,8 @@ import (
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/model"
+
+	"github.com/otfabric/s7commctl/internal/app/value"
 )
 
 func TestFormatDeviceInfoText(t *testing.T) {
@@ -414,19 +416,19 @@ func TestFormatReadResult_JSONDecodedByType(t *testing.T) {
 }
 
 func TestDecodeValuesForJSON_Limits(t *testing.T) {
-	if got := decodeValuesForJSON(make([]byte, 16), "bool"); len(got) != 64 {
+	if got := value.JSON(make([]byte, 16), "bool"); len(got) != 64 {
 		t.Errorf("bool values = %d, capped at 64", len(got))
 	}
-	if got := decodeValuesForJSON([]byte{1}, "dint"); got != nil {
+	if got := value.JSON([]byte{1}, "dint"); got != nil {
 		t.Errorf("too few bytes: %v", got)
 	}
-	if got := decodeValuesForJSON([]byte{0, 0}, "string"); got != nil {
+	if got := value.JSON([]byte{0, 0}, "string"); got != nil {
 		t.Errorf("empty string: %v", got)
 	}
-	if got := decodeValuesForJSON([]byte{4, 2, 'o', 'k'}, "string"); len(got) != 1 || got[0] != "ok" {
+	if got := value.JSON([]byte{4, 2, 'o', 'k'}, "string"); len(got) != 1 || got[0] != "ok" {
 		t.Errorf("string: %v", got)
 	}
-	if got := decodeValuesForJSON([]byte{1}, "unknown"); got != nil {
+	if got := value.JSON([]byte{1}, "unknown"); got != nil {
 		t.Errorf("unknown type: %v", got)
 	}
 }
