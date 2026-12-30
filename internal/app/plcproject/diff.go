@@ -5,6 +5,7 @@ package plcproject
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -38,12 +39,9 @@ type Change struct {
 //
 // The order of members is compared by the offsets only.
 func Diff(before, after *project.Project) ([]Change, error) {
-	a, err := tree(before)
-	if err != nil {
-		return nil, err
-	}
-	b, err := tree(after)
-	if err != nil {
+	a, errA := tree(before)
+	b, errB := tree(after)
+	if err := errors.Join(errA, errB); err != nil {
 		return nil, err
 	}
 	var d differ
@@ -52,25 +50,21 @@ func Diff(before, after *project.Project) ([]Change, error) {
 }
 
 // tree is the canonical form of a project with the layouts of its blocks, and
-// without its sources.
+// without its sources. What fails is in the error, all of it.
 func tree(p *project.Project) (map[string]any, error) {
 	b, err := p.Canonical()
-	if err != nil {
-		return nil, err
-	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var t map[string]any
-	if err := dec.Decode(&t); err != nil {
-		return nil, err
-	}
+	err = errors.Join(err, dec.Decode(&t))
 	delete(t, "sources")
 	blocks, _ := t["blocks"].([]any)
 	for _, v := range blocks {
 		block := v.(map[string]any)
-		l, err := p.Layout(block["name"].(string), nil)
-		if err != nil {
-			return nil, err
+		l, e := p.Layout(block["name"].(string), nil)
+		if e != nil {
+			err = errors.Join(err, e)
+			continue
 		}
 		if l.State == project.StateDeclared {
 			continue
@@ -81,7 +75,7 @@ func tree(p *project.Project) (map[string]any, error) {
 		}
 		block["layout"] = map[string]any{"size": json.Number(strconv.Itoa(l.Size)), "offsets": offsets}
 	}
-	return t, nil
+	return t, err
 }
 
 type differ struct{ changes []Change }

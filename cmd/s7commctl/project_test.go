@@ -109,6 +109,19 @@ func TestProjectInspect(t *testing.T) {
 	}
 }
 
+// TestProjectInspect_Issues: what was not understood is listed, with its place.
+func TestProjectInspect_Issues(t *testing.T) {
+	dir := projectDir(t, map[string]string{"Motor.db": motorBlock}) // without the type "Axis"
+	runCLI(t, "project", "inspect", dir).ok(t).has(t, "Not understood or left out: 1\n  Motor.db:8: missing-type:")
+	m := runCLI(t, "project", "inspect", dir, "--format", "json").ok(t).jsonOut(t)
+	issues := field(t, m, "result", "issues").([]any)
+	if len(issues) != 1 {
+		t.Fatalf("issues %v", issues)
+	}
+	wantField(t, issues[0].(map[string]any), "missing-type", "reason")
+	wantField(t, issues[0].(map[string]any), "Motor.db", "source")
+}
+
 func TestProjectInspect_Block(t *testing.T) {
 	dir := motorProject(t)
 	runCLI(t, "project", "inspect", dir, "--block", "motor").ok(t).has(t,

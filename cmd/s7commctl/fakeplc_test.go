@@ -38,7 +38,7 @@ type fakeWrite struct {
 type fakeReply struct {
 	ret    byte // item return code; 0 means wire.RetCodeSuccess
 	data   []byte
-	hangUp bool // a Read Var: close the connection instead of answering
+	hangUp bool // close the connection instead of answering
 }
 
 // fakePLC is an in-process S7 server on a loopback socket. go-s7comm keeps its
@@ -205,7 +205,9 @@ func (p *fakePLC) serve(conn net.Conn) {
 		var resp []byte
 		switch {
 		case h.ROSCTR.IsUserdata():
-			resp = p.handleUserdata(h.PDURef, param, data)
+			if resp = p.handleUserdata(h.PDURef, param, data); resp == nil {
+				return
+			}
 		case len(param) == 0:
 			return
 		case param[0] == wire.FuncSetupComm:
@@ -345,6 +347,9 @@ func (p *fakePLC) handleUserdata(ref uint16, param, data []byte) []byte {
 	reply := defaultSZL(id, index)
 	if p.szl != nil {
 		reply = p.szl(id, index)
+	}
+	if reply.hangUp {
+		return nil
 	}
 	if reply.ret != 0 && reply.ret != wire.RetCodeSuccess {
 		return userdataAnswer(ref, group, sub, []byte{reply.ret, 0, 0, 0})
