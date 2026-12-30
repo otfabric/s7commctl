@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/otfabric/go-s7comm/model"
@@ -171,5 +172,56 @@ func TestProfile_Parts(t *testing.T) {
 func TestBlockCountText(t *testing.T) {
 	if got := blockCountText(map[model.BlockType]int{model.BlockDB: 0}); got != "" {
 		t.Errorf("%q", got)
+	}
+}
+
+// TestProfile_ConnectFails: a PLC that takes the connection of the probe and then no
+// other one has a rack and slot, and no profile; the reason is there.
+func TestProfile_ConnectFails(t *testing.T) {
+	once := func() *fakePLC {
+		p := newFakePLC(t)
+		var probed sync.Map
+		p.admit = func(rack, slot int) admission {
+			if _, again := probed.LoadOrStore([2]int{rack, slot}, true); again {
+				return admitNoCOTP
+			}
+			return admitOK
+		}
+		return p
+	}
+	m := runCLI(t, once().args("profile", "--format", "json")...).ok(t).jsonOut(t)
+	wantField(t, m, true, "result", "setup_support")
+	wantField(t, m, false, "result", "identify_transport_ok")
+	wantField(t, m, false, "result", "block_list_support")
+	for _, part := range []string{"cpu_state", "protection_level", "block_counts", "diagnostic"} {
+		wantField(t, m, nil, "result", part)
+	}
+	errs := field(t, m, "result", "errors").(map[string]any)
+	reason, _ := errs["connect"].(string)
+	if len(errs) != 1 || reason == "" || strings.Contains(reason, "not connected") {
+		t.Errorf("errors %v, want why connecting failed and nothing else", errs)
+	}
+	runCLI(t, once().args("profile")...).ok(t).has(t, "Setup support:         yes", "Not read:\n  connect: ").lacks(t, "CPU state")
+}
+
+// TestProfile_ConnectionLost: a connection that ends within the profile leaves what
+// was read before, and a reason for each part after it.
+func TestProfile_ConnectionLost(t *testing.T) {
+	p := newFakePLC(t)
+	p.szl = func(id, index uint16) fakeReply {
+		if id == wire.SZLProtectionInfo {
+			return fakeReply{hangUp: true}
+		}
+		return defaultSZL(id, index)
+	}
+	m := runCLI(t, p.args("profile", "--format", "json")...).ok(t).jsonOut(t)
+	wantField(t, m, true, "result", "identify_transport_ok")
+	wantField(t, m, "RUN", "result", "cpu_state")
+	wantField(t, m, nil, "result", "protection_level")
+	wantField(t, m, nil, "result", "diagnostic")
+	wantField(t, m, false, "result", "block_list_support")
+	errs := field(t, m, "result", "errors").(map[string]any)
+	if len(errs) != 4 || errs["protection"] == nil || errs["block-counts"] == nil || errs["blocks"] == nil || errs["diagnostics"] == nil {
+		t.Errorf("errors %v", errs)
 	}
 }

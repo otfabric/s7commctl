@@ -3,6 +3,7 @@
 package s7commctl
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -109,17 +110,17 @@ func runProfile(cmd *cobra.Command, args []string) error {
 			opts = append(opts, client.WithDialer(dial))
 		}
 		c := client.New(profileConfig.IP, opts...)
-		if err := c.Connect(ctx); err != nil {
-			failed["connect"] = err.Error()
+		defer func() { _ = c.Close() }()
+		err := c.Connect(ctx)
+		// There is no profile without a connection: one that was not made, or that
+		// ended at once.
+		if p, readErr := c.ReadProfile(ctx); p != nil {
+			prof = p
 		} else {
-			defer func() { _ = c.Close() }()
-			if prof, err = c.ReadProfile(ctx); prof == nil {
-				prof = &client.Profile{}
-				failed["connect"] = err.Error()
-			}
-			for part, err := range prof.Errors {
-				failed[string(part)] = err.Error()
-			}
+			failed["connect"] = cmp.Or(err, readErr).Error()
+		}
+		for part, err := range prof.Errors {
+			failed[string(part)] = err.Error()
 		}
 	}
 	// The identity counts as read only when nothing of it failed, and so do the blocks.

@@ -4,11 +4,15 @@ package plcproject
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/otfabric/go-s7comm/project"
 )
@@ -105,14 +109,14 @@ func TestLoad_Refused(t *testing.T) {
 		if err := os.Chmod(locked, 0); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load([]string{locked}); !os.IsPermission(err) {
+		if _, err := Load([]string{locked}); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("a file without permission: %v", err)
 		}
 		if err := os.Chmod(filepath.Join(dir, "three"), 0); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "three"), 0o755) })
-		if _, err := Load([]string{dir}); !os.IsPermission(err) {
+		if _, err := Load([]string{dir}); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("a directory without permission: %v", err)
 		}
 	}
@@ -263,5 +267,59 @@ func TestDiff_Entries(t *testing.T) {
 	want := []string{"changed dims/0/high", "removed issue/constant B  N", "changed kind", "changed same/x#2/v", "removed words/1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q\nwant %q", got, want)
+	}
+}
+
+// TestLoad_Link: a path that is a link to a directory is that directory, with or
+// without a separator at its end.
+func TestLoad_Link(t *testing.T) {
+	dir := write(t, t.TempDir(), map[string]string{"types/a.db": motor})
+	link := filepath.Join(t.TempDir(), "export")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	for _, path := range []string{dir, link, link + string(filepath.Separator)} {
+		if p := load(t, path); len(p.Sources) != 1 || p.Sources[0].Name != "types/a.db" {
+			t.Errorf("%s: sources %+v", path, p.Sources)
+		}
+	}
+}
+
+// closer is a file whose Close fails with err.
+type closer struct {
+	io.Reader
+	err error
+}
+
+func (c closer) Close() error { return c.err }
+
+// TestLoad_ReadFails: a file that cannot be read to its end is no part of the
+// project, and the error names it.
+func TestLoad_ReadFails(t *testing.T) {
+	gone := errors.New("disk gone")
+	for name, f := range map[string]closer{
+		"read":  {io.MultiReader(strings.NewReader("DATA_BLOCK"), iotest.ErrReader(gone)), nil},
+		"close": {strings.NewReader(motor), gone},
+	} {
+		l := loader{room: project.MaxBytes}
+		if err := l.add(f, "x/a.db", "a.db"); !errors.Is(err, gone) || !strings.HasPrefix(err.Error(), "x/a.db: ") || len(l.inputs) != 0 {
+			t.Errorf("%s: %v with %d inputs", name, err, len(l.inputs))
+		}
+	}
+}
+
+// TestDiff_NoLayout: a block whose layout cannot be asked for is an error, on
+// either side, and not a difference. A project that Read did not make has such.
+func TestDiff_NoLayout(t *testing.T) {
+	read, err := project.Read(project.Input{Name: "a.db", Data: []byte(motor)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := &project.Project{Blocks: []project.DataBlock{{Name: "Pump"}, {Name: "Fan"}}}
+	for _, both := range [][2]*project.Project{{made, read}, {read, made}} {
+		changes, err := Diff(both[0], both[1])
+		if err == nil || changes != nil || !strings.Contains(err.Error(), `"Pump"`) || !strings.Contains(err.Error(), `"Fan"`) {
+			t.Errorf("%v, %v", changes, err)
+		}
 	}
 }

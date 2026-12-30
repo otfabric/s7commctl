@@ -28,6 +28,13 @@ Values of 28 S7 data types in `read`, `write` and `record`, commands that read T
 
 - **`read --type real --format json` printed nothing** when one of the values was NaN or infinite: JSON has no such numbers. They are now the strings `"NaN"`, `"+Inf"` and `"-Inf"`. `record --type real` wrote an empty line for such a sample.
 
+### Known limitations
+
+- **No test with a real controller.** The new types were written to and read back from Snap7 and python-snap7, which store bytes: that shows the transport, not the formats of the types.
+- **`profile` depends on the block counts.** A PLC that answers block lists but refuses the counts is reported without block list support.
+- **`project` is experimental**, as the library package under it. Offsets are computed unless a manifest confirms them, blocks with optimized access have none, and sources of an S7-300 or S7-400 need a manifest that names the CPU family.
+- 64-bit integers are JSON numbers, which some parsers round. `raw_hex` is exact.
+
 ### Tests
 
 - Every type from bytes to output and back, a fuzz target for that (`FuzzValues`), the `project` commands on exports written for the tests, and `profile` with refused parts.

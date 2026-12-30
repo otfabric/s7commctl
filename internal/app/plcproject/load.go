@@ -65,11 +65,13 @@ func (l *loader) path(path string) error {
 	if !info.IsDir() {
 		return l.file(path, filepath.Base(path))
 	}
-	return filepath.WalkDir(path, func(at string, d fs.DirEntry, err error) error {
+	// By way of os.DirFS, which follows a path that is itself a link to a directory,
+	// and gives each name by its path in it.
+	return fs.WalkDir(os.DirFS(path), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", path, err)
 		}
-		hidden := strings.HasPrefix(d.Name(), ".") && at != path
+		hidden := strings.HasPrefix(d.Name(), ".") && name != "."
 		if d.IsDir() {
 			if hidden {
 				return filepath.SkipDir
@@ -77,14 +79,10 @@ func (l *loader) path(path string) error {
 			return nil
 		}
 		// Thumbs.db is what Windows leaves in a directory with pictures.
-		if hidden || !slices.Contains(extensions, strings.ToLower(filepath.Ext(at))) || strings.EqualFold(d.Name(), "Thumbs.db") {
+		if hidden || !slices.Contains(extensions, strings.ToLower(filepath.Ext(name))) || strings.EqualFold(d.Name(), "Thumbs.db") {
 			return nil
 		}
-		name, err := filepath.Rel(path, at)
-		if err != nil {
-			return err
-		}
-		return l.file(at, filepath.ToSlash(name))
+		return l.file(filepath.Join(path, filepath.FromSlash(name)), name)
 	})
 }
 
@@ -104,9 +102,14 @@ func (l *loader) file(path, name string) error {
 	if err != nil {
 		return err
 	}
+	return l.add(f, path, name)
+}
+
+// add reads f, the file at path, to its end and closes it.
+func (l *loader) add(f io.ReadCloser, path, name string) error {
 	data, err := io.ReadAll(io.LimitReader(f, l.room+1))
 	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	if l.room -= int64(len(data)); l.room < 0 {
 		return fmt.Errorf("%s: more than %d bytes in all files", path, project.MaxBytes)
