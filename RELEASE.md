@@ -1,5 +1,31 @@
 # s7commctl Releases
 
+## v0.16.0
+
+**Status:** draft
+**Previous release:** v0.15.0
+
+Go code from a TIA Portal project: `generate go` and `generate marker`. Built on go-s7comm v0.29.0 (was v0.28.0; go-s7comm RELEASE.md, v0.29.0).
+
+**Code that writes is experimental. It was tried with simulators and with no controller, and it is not for production.** It is no safety function and replaces no interlock. Nothing of it is there without `--writable`.
+
+### Added
+
+- **`generate go`** (experimental) writes a Go file for go-s7comm from the files that TIA Portal exports, offline: a structure for each data block and type, and a typed name for each data block, member and tag with a known place. `--name` takes a part, `--rename` settles two names that become one in Go, and `--package` names the package. What cannot be read is a line on stderr and a comment in the code. The same files and flags give the same code. A file that it wrote is replaced, and any other only with `--overwrite`.
+- **`generate go --writable`** (experimental) names single values that the code can also write. The project has to permit it in an export in XML, a manifest has to verify the offsets, and the data block has to end with a marker. No flag gets around that, and the program has to permit each write.
+- **`generate marker`** shows the start values of that marker, which a person enters in TIA Portal.
+- Shell completion of `project` and `generate` completes the files that TIA Portal exports, and `.json` for `--manifest`.
+
+### Changed
+
+- **`project inspect`, `validate` and `diff` can have more issues for an export in XML.** go-s7comm v0.29.0 reports everything in a data block or type that it does not know. So `validate` can end with exit 1 for an export that had no finding before.
+
+### Tests
+
+- From an export to a running program: the end-to-end test makes the marker and the code with the binary, compares them with the kept ones, and runs a program with that code. It reads a test server, writes a permitted value, and is refused without permission and after a change of the marker. The end-to-end tests now run in CI.
+
+---
+
 ## v0.15.0
 
 **Date:** 2026-12-30

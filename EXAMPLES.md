@@ -529,6 +529,52 @@ s7commctl project diff ./export-old ./export-new --format json | jq -r '.result.
 
 ---
 
+## Generate (Go code from TIA Portal exports, offline)
+
+These commands need no device and write to none. The files are those of the [end-to-end test](e2e/testdata/drive/README.md), which also has [a program](e2e/testdata/drive/client/main.go) that uses the code.
+
+```bash
+s7commctl generate go e2e/testdata/drive/Drive.xml --manifest e2e/testdata/drive/manifest.json --output plc.go
+```
+
+**Example output:**
+
+```
+not in the code: Recipe: no offsets (optimized): optimized access: the controller arranges the members
+wrote plc.go: package plc, 5 names, 1 left out
+```
+
+The names that a program can use:
+
+```bash
+s7commctl generate go e2e/testdata/drive/Drive.xml --manifest e2e/testdata/drive/manifest.json --output plc.go --format json | jq -r '.result.values[] | [.name, .go, .state] | @tsv'
+```
+
+Whether the committed code still fits the export, in a CI job:
+
+```bash
+s7commctl generate go ./export --manifest plant.json --output plc/plc.go && git diff --exit-code plc/plc.go
+```
+
+The start values that a data block needs before code can write to it (experimental; [README](README.md#18-go-code-from-a-tia-portal-project)):
+
+```bash
+s7commctl generate marker e2e/testdata/drive/Drive.xml --manifest e2e/testdata/drive/manifest.json --block Drive
+```
+
+**Example output:**
+
+```
+Start values of LayoutMarker in Drive:
+  LayoutMarker[0]  16#53374D02
+  LayoutMarker[1]  16#AF81307E
+  LayoutMarker[2]  16#7B22584A
+  LayoutMarker[3]  16#3F281605
+  LayoutMarker[4]  16#B07FC490
+```
+
+---
+
 ## Record (periodic reads to file)
 
 Read-only; samples are written to a local file. Stop with Ctrl+C or use `--count`. The summary counts failed samples (`Recorded 5 samples (0 failed) to samples.jsonl`); a failed sample makes the exit code 1, and `--max-failures` consecutive transport errors or timeouts (default 5) stop the run with 4 or 5: the connection is lost.

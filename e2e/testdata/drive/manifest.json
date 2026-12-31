@@ -1,0 +1,12 @@
+{
+  "format": "s7-manifest/1",
+  "source": "worked out by hand for the tests",
+  "family": "S7-1500",
+  "blocks": {
+    "Drive": {
+      "number": 20,
+      "size": 30,
+      "offsets": {"Setpoint": "0.0", "Enable": "4.0", "Hours": "6.0", "LayoutMarker": "10.0"}
+    }
+  }
+}

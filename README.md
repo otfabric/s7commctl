@@ -76,6 +76,7 @@ s7commctl provides a practical operator and engineering toolset for:
 - Block listing, block metadata, and block upload
 - Diagnostics (CPU state, protection level, diagnostic buffer)
 - Fingerprinting of negotiated connection capabilities
+- TIA Portal exports, offline: what a project has, what changed, and Go code from it
 
 ## Requirements implementation status
 
@@ -85,7 +86,7 @@ Current status:
 	- Discovery workflow with TCP/102 probing, rack/slot probing, negotiated PDU/TSAP reporting
 	- Identify command using SZL-backed device metadata (CPU/order/module/firmware where exposed)
 	- Read for DB, I, Q, M, T, C and extended areas (DATA_RECORD, S7200AO, IEC_COUNTER_200, IEC_TIMER_200); on T and C, `--offset` is the timer or counter number and `--size` counts elements of two bytes
-	- Typed reads of BOOL, INT, DINT, REAL, STRING; typed writes of INT, DINT, REAL, STRING (current length and characters, within the STRING's declared maximum) and BOOL (one bit, `--bit` required)
+	- Typed reads and writes of 28 data types; a STRING or WSTRING within its declared maximum, a BOOL as one bit (`--bit` required)
 	- Write safety model: explicit `--dangerous`, a confirmation prompt that names the target and the value, optional `--force`
 	- Block management: list, DB listing, block info, block upload (OB/DB/FB/FC/SFB/SFC support path)
 	- Diagnostics: CPU state, protection level, diagnostic buffer
@@ -94,6 +95,7 @@ Current status:
 	- Safety controls: public exposure warning, rate limit option, configurable timeout
 	- Output modes: human/table, JSON, quiet, hex dump
 	- Advanced commands: sniff, pcap-decode, replay scaffold, periodic record
+	- TIA Portal exports, offline: `project` (inspect, validate, diff) and `generate` (Go code; experimental)
 - Partial
 	- Discovery CPU type extraction is not guaranteed on every target/model
 
@@ -113,6 +115,7 @@ For an introduction to S7comm concepts and how the CLI maps onto them, see **[PR
 - internal/app/config: CLI flag/env configuration
 - internal/app/validate: input validation and typed parsing
 - internal/app/output: renderers for json/table/text/hex output
+- internal/app/plcproject: opens and compares the exports of a TIA Portal project
 - main.go: CLI entrypoint
 - go.mod: tool module with dependency on `otfabric/go-s7comm`
 
@@ -199,6 +202,9 @@ s7commctl
 │   ├── inspect
 │   ├── validate
 │   └── diff
+├── generate
+│   ├── go
+│   └── marker
 ├── record
 ├── sniff
 ├── pcap-decode
@@ -489,6 +495,32 @@ s7commctl project diff ./export-old ./export-new
 - `diff` ends with exit 1 when anything differs, moved offsets included.
 - None of this says that a PLC runs this project.
 
+### 18. Go code from a TIA Portal project
+
+`generate go` writes a Go file from the same exports: a structure for each data block and type, and a typed name for each value with a known place. A name or type that the project does not have then does not compile. It works offline.
+
+```bash
+s7commctl generate go ./export --manifest plant.json --output plc/plc.go
+```
+
+The code is for programs that use [go-s7comm](https://github.com/otfabric/go-s7comm) v0.29.0 or later:
+
+```go
+speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a float32
+```
+
+- Check the export with `project validate` first. Only blocks with standard access and a number can be read; what is left out is a line on stderr and a comment in the code, with the reason, and the exit code is still 0. A manifest gives the numbers that source files lack.
+- The same files and flags give the same code, and a file with that content is not written again. A file that `generate go` wrote is replaced; any other one needs `--overwrite`. So it can stand in a `//go:generate` line.
+- `--name Motor` takes only that block or tag and the types it needs. `--rename Motor.bOn=Running` gives a Go name where two names of the PLC become the same.
+- The generated code is experimental: it may look different after a minor release.
+
+**Code that writes** is experimental too, was tried with simulators only, and is not for production. It is no safety function and replaces no interlock in the PLC. `generate go` writes to no PLC; it decides what a program could write:
+
+1. The data block is in an export in XML, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
+2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal, load the block and export it again. Do so after each change of the block or of who may write to it.
+3. `s7commctl generate go ./export --manifest plant.json --writable Drive.Setpoint --output plc/plc.go` names each value to write, one by one. A value that the project forbids is an error, and there is no code. No flag gets around that.
+4. The program permits each write in a function of its own, and the code compares the length and the marker of the block with those in the PLC before it. What that shows and what it cannot is in go-s7comm's [API.md](https://github.com/otfabric/go-s7comm/blob/main/API.md#writes-from-generated-code).
+
 ## Reaching the PLC: proxy and source address
 
 Every command that connects to a PLC (`identify`, `read`, `write`, `list`, `block`, `blocks`, `diagnostic`, `fingerprint`, `scan`, `record`, `probe rackslot`, `compare read`, `profile` and `discover`) accepts two flags for how the TCP connection is opened:
@@ -569,7 +601,7 @@ Note: low-level protocol codec coverage is primarily maintained in the `otfabric
 
 Every pull request runs `.github/workflows/pr.yml`, which calls:
 
-- `ci.yml`, unless the change is documentation only: the organisation's shared `go-ci.yml` (lint, static analysis, tests with the race detector on Go 1.26 and 1.27, a total coverage gate, fuzzing, govulncheck) and a per-package coverage floor (`make coverage-pkg-check`)
+- `ci.yml`, unless the change is documentation only: the organisation's shared `go-ci.yml` (lint, static analysis, tests with the race detector on Go 1.26 and 1.27, a total coverage gate, fuzzing, govulncheck) a per-package coverage floor (`make coverage-pkg-check`) and the end-to-end tests (`make e2e`)
 - `docs.yml`: docsync (the documents against the code) and the engineering policy check
 
 and gates them in one required check. `docs.yml` also runs on every push to `main`. `make check` runs the same checks locally. Releases are built by `release.yml` (the shared `go-binary-release.yml`).

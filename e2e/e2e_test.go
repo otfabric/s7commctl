@@ -115,3 +115,54 @@ func TestProjectDiff(t *testing.T) {
 		t.Errorf("no export: exit %d\n%s", code, output)
 	}
 }
+
+// From an export to a program: the marker, the code, and a program with it that reads and
+// writes a test server.
+func TestGenerate(t *testing.T) {
+	const dir = "testdata/drive"
+	export, manifest := filepath.Join(dir, "Drive.xml"), filepath.Join(dir, "manifest.json")
+	source, err := os.ReadFile(export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, code := run(t, "generate", "marker", export, "--manifest", manifest, "--block", "Drive")
+	if code != 0 || strings.Count(output, "16#") != 5 {
+		t.Fatalf("marker: exit %d\n%s", code, output)
+	}
+	for _, f := range strings.Fields(output) {
+		if strings.HasPrefix(f, "16#") && !bytes.Contains(source, []byte(f)) {
+			t.Errorf("%s does not have %s", export, f)
+		}
+	}
+
+	file := filepath.Join(t.TempDir(), "plc.go")
+	output, code = run(t, "generate", "go", export, "--manifest", manifest, "--writable", "Drive.Setpoint", "--output", file)
+	if code != 0 || !strings.Contains(output, "not in the code: Recipe: ") || !strings.Contains(output, "warning: writes from generated code are experimental") {
+		t.Fatalf("go: exit %d\n%s", code, output)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(dir, "plc", "plc.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the code is not that of %s/plc/plc.go, whose README.md says how to renew it:\n%s", dir, got)
+	}
+
+	out, err := exec.Command("go", "run", "./"+dir+"/client").CombinedOutput()
+	const wantRun = "setpoint 1.5, enable true, hours 1234\n" +
+		"without permission: not-sent true\n" +
+		"acknowledged: setpoint 25.5\n" +
+		"another marker: not-sent true\n"
+	if err != nil || string(out) != wantRun {
+		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, wantRun)
+	}
+
+	// What the project forbids stays forbidden, and there is no code.
+	if output, code := run(t, "generate", "go", export, "--manifest", manifest, "--writable", "Drive.Hours"); code != 3 || !strings.Contains(output, "ExternalWritable") {
+		t.Errorf("a restricted value: exit %d\n%s", code, output)
+	}
+}

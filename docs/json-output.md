@@ -135,6 +135,21 @@ With `--block`, `request` is `block`, and `result` is that block with `values` i
 
 `request`: `old`, `new`. `result`: `same` (boolean) and `changes`, an array of `change` (`added`, `removed`, `changed`), `path`, `old` and `new`. A path is made of names and field names of go-s7comm's canonical form, such as `blocks/Motor/members/Speed/type/name`, with a name that has a `/` or `"` in quotation marks. Offsets are under `blocks/<name>/layout`. `old` and `new` are the values, of any type; null on the side that has none.
 
+### `generate go`
+
+Only with `--output` and a file: without it, stdout has the code. `request`: `paths`. `result`:
+
+| Key | Type |
+|---|---|
+| `file`, `package` | string |
+| `written` | boolean; false when the file had this code already |
+| `values` | array of the names in the code: `name` (in the PLC), `go`, `state` (`computed`, `verified`, `given`), `writable` (boolean: this name writes the value) |
+| `omitted` | array of what cannot be read: `name`, `reason` |
+
+### `generate marker`
+
+`request`: `paths`, `block`. `result`: `block`, `member` (`LayoutMarker`) and `start_values`, an array of five strings such as `"16#53374D02"`.
+
 ### `compare read`
 
 `request`: `area`, `db_number`, `offset`, `size`, `candidates` (array of `rack`, `slot`).
