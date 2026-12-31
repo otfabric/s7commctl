@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otfabric/s7commctl/internal/app/output"
 	"github.com/otfabric/s7commctl/internal/buildinfo"
 )
 
@@ -66,10 +67,20 @@ func Execute() {
 	}
 	if ee, ok := errors.AsType[*ExitError](err); ok {
 		if ee.Err != nil {
-			fmt.Fprintln(os.Stderr, ee.Err)
+			fmt.Fprintln(os.Stderr, errorText(ee.Err))
 		}
 	} else {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, errorText(err))
 	}
 	os.Exit(exitCode(err))
+}
+
+// errorText is the text of an error for a terminal. It can have the name of a file, or text
+// of a file or a device, with control characters in it. Its own line ends stay.
+func errorText(err error) string {
+	lines := strings.Split(err.Error(), "\n")
+	for i, l := range lines {
+		lines[i] = output.Printable(l)
+	}
+	return strings.Join(lines, "\n")
 }

@@ -183,6 +183,51 @@ Fingerprint an S7 device
 | `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
 | `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
 
+## `s7commctl generate`
+
+Write Go code from exports of a TIA Portal project, offline
+
+Subcommands: `generate go`, `generate marker`.
+
+These commands read the same files as [`project`](#s7commctl-project). They connect to nothing and write to no PLC. The generator is go-s7comm's package `gen`, which is experimental: the code may change in a minor release.
+
+## `s7commctl generate go`
+
+Write Go types and typed names of the data blocks and tags
+
+`s7commctl generate go PATH...`
+
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+
+The code goes to stdout without `--output`, whatever `--format` says. With it, a file that this command wrote is replaced, any other only with `--overwrite`, a directory, a link or a device never, and one that has the code already is not written; `--format json` then says what the code has. A data block, type or tag that cannot be read is a line on stderr and a comment in the code, and the exit code is still 0. Instance data blocks, functions and other parts of the files are only counted on stderr (`not_read` in the JSON has them); `project validate` lists them. After an error the file is as it was.
+
+`--writable` is experimental, was tried with simulators only, and is no safety function. The value has to be in an export in XML that permits the write, with offsets verified by a manifest, in a data block that ends with the marker that `generate marker` shows; anything else is an error (exit 3) and no code. The README has [the steps](../README.md#18-go-code-from-a-tia-portal-project).
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
+| `--manifest` | string | Path to an s7-manifest/1 file: the CPU family, and the numbers and offsets of blocks as TIA Portal shows them |
+| `--name` | stringArray | Only this data block or tag, and the types it needs; repeatable (default all) |
+| `--output` | string | Go file to write, in a directory that exists (-: stdout) (default "-") |
+| `--overwrite` | bool | Replace the --output file also when this command did not write it |
+| `--package` | string | Name of the Go package (default "plc") |
+| `--rename` | stringArray | Go name for a block, type, tag or member, PLC-NAME=GoName; repeatable. Needed where two names of the PLC are one in Go |
+| `--writable` | stringArray | Experimental: a value that the code can also write, by its full name, such as Drive.Axis[1].Target; repeatable |
+
+## `s7commctl generate marker`
+
+Show the start values of the layout marker of a data block
+
+`s7commctl generate marker PATH...`
+
+The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them. Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--block` | string | The data block (required) |
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
+| `--manifest` | string | Path to an s7-manifest/1 file with the number and the offsets of the block, as TIA Portal shows them |
+
 ## `s7commctl identify`
 
 Identify an S7 device

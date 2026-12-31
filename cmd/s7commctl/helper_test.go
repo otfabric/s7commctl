@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -51,7 +52,11 @@ func resetCommands(ctx context.Context) {
 	walk = func(c *cobra.Command) {
 		c.SetContext(ctx)
 		for _, f := range collect(c.Flags().VisitAll) {
-			_ = f.Value.Set(f.DefValue)
+			if list, ok := f.Value.(interface{ Replace([]string) error }); ok { // a repeatable flag
+				_ = list.Replace(nil)
+			} else {
+				_ = f.Value.Set(f.DefValue)
+			}
 			f.Changed = false
 		}
 		for _, sub := range c.Commands() {
@@ -169,6 +174,15 @@ func exitCodeOf(t *testing.T, err error) int {
 func (r cliResult) wantUsage(t *testing.T, msg string) {
 	t.Helper()
 	r.wantCode(t, msg, func(code int) bool { return code == 2 }, "2 (usage)")
+}
+
+// exits asserts the exit code of the process, also for an error of cobra, and that
+// the error contains msg.
+func (r cliResult) exits(t *testing.T, code int, msg string) {
+	t.Helper()
+	if got := exitCode(r.err); got != code || !strings.Contains(fmt.Sprint(r.err), msg) {
+		t.Errorf("exit code %d, %v; want %d and %q", got, r.err, code, msg)
+	}
 }
 
 // wantFindings asserts exit code 1: the operation ran and reports a non-success.

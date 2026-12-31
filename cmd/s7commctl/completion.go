@@ -21,6 +21,10 @@ var (
 	completionProfile    = []string{"quick", "standard", "full"}
 )
 
+// plcExports are the extensions of the files that TIA Portal exports. A shell completes
+// directories too.
+var plcExports = []string{"db", "udt", "scl", "xml"}
+
 func init() {
 	rootCmd.AddCommand(completionCmd)
 }
@@ -34,7 +38,8 @@ var completionCmd = &cobra.Command{
 	Long: `Generate a shell completion script for bash, zsh, fish or PowerShell; README.md,
 "Shell completion", says where to put it. Commands, flags and the values of the flags
 with a fixed set of them (--area, --type, --format, --confirm, --profile) complete; the
-pcap file of pcap-decode completes .pcap files.`,
+pcap file of pcap-decode completes .pcap files, and the project and generate commands
+complete the files that TIA Portal exports.`,
 	ValidArgs: completionShells,
 	Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -53,7 +58,7 @@ pcap file of pcap-decode completes .pcap files.`,
 }
 
 // registerCompletions registers the completion of every flag and argument of the tree:
-// the enum flags, the pcap file of pcap-decode, and nothing (not file names) for every
+// the enum flags, the flags and arguments that take a file, and nothing (not file names) for every
 // other flag that takes a value (an address, a number, a TSAP) and every argument.
 // Calling it again changes nothing.
 func registerCompletions(root *cobra.Command) {
@@ -63,6 +68,17 @@ func registerCompletions(root *cobra.Command) {
 			"pcap-decode --file": {"pcap"},
 			"replay --script":    {},
 			"record --output":    {},
+
+			"generate go --output":       {"go"},
+			"generate go --manifest":     {"json"},
+			"generate marker --manifest": {"json"},
+			"project inspect --manifest": {"json"},
+
+			"project validate --manifest": {"json"},
+		},
+		Args: map[string][]string{
+			"generate go": plcExports, "generate marker": plcExports,
+			"project inspect": plcExports, "project validate": plcExports, "project diff": plcExports,
 		},
 	})
 }
