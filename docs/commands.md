@@ -197,7 +197,7 @@ Write Go types and typed names of the data blocks and tags
 
 `s7commctl generate go PATH...`
 
-A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
 
 The code goes to stdout without `--output`, whatever `--format` says. With it, a file that this command wrote is replaced, any other only with `--overwrite`, a directory, a link or a device never, and one that has the code already is not written; `--format json` then says what the code has. A data block, type or tag that cannot be read is a line on stderr and a comment in the code, and the exit code is still 0. Instance data blocks, functions and other parts of the files are only counted on stderr (`not_read` in the JSON has them); `project validate` lists them. After an error the file is as it was.
 
@@ -382,7 +382,7 @@ Read exports of a TIA Portal project, offline
 
 Subcommands: `project inspect`, `project validate`, `project diff`.
 
-These commands read the data blocks, types and tags of a PLC project from the files that TIA Portal exports: source files (`.db`, `.udt`, `.scl`) and the XML of TIA Portal Openness. They read the given files, connect to nothing, change nothing and run nothing of the program. They do not say whether a PLC runs this project. The reader is go-s7comm's package `project`, which is experimental; its [documentation](https://pkg.go.dev/github.com/otfabric/go-s7comm/project) has the limits and the format of a manifest.
+These commands read the data blocks, types and tags of a PLC project from the files that TIA Portal exports: source files (`.db`, `.udt`, `.nvt`, `.scl`) and the XML of TIA Portal Openness. They read the given files, connect to nothing, change nothing and run nothing of the program. They do not say whether a PLC runs this project. The reader is go-s7comm's package `project`, which is experimental; its [documentation](https://pkg.go.dev/github.com/otfabric/go-s7comm/project) has the limits and the format of a manifest.
 
 ## `s7commctl project inspect`
 
@@ -390,7 +390,7 @@ Show the blocks, types and tags of a project
 
 `s7commctl project inspect PATH...`
 
-A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
 
 The state of a block says how its offsets are known: `declared` (there are none: optimized access, or the files do not say enough), `computed` (by the rules of Siemens for standard access, confirmed by nothing) or `verified` (a manifest gives them as TIA Portal shows them).
 
@@ -407,7 +407,7 @@ Check that a project was understood, and fits a manifest
 
 `s7commctl project validate PATH...`
 
-A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
+A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
 
 A finding is something that was not understood, does not fit together, or is not what the manifest says; the exit code is then 1. A note is no finding: a program that is left out, a type of the controller, know-how protection, optimized access, or a source that does not say which access a block has.
 

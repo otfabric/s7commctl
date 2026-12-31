@@ -5,7 +5,7 @@
 **Status:** draft
 **Previous release:** v0.15.0
 
-Go code from a TIA Portal project: `generate go` and `generate marker`. Built on go-s7comm v0.29.0 (was v0.28.0; go-s7comm RELEASE.md, v0.29.0).
+Go code from a TIA Portal project: `generate go` and `generate marker`. Built on go-s7comm v0.30.0 (was v0.28.0; go-s7comm RELEASE.md, v0.29.0 and v0.30.0).
 
 **Code that writes is experimental. It was tried with simulators and with no controller, and it is not for production.** It is no safety function and replaces no interlock. Nothing of it is there without `--writable`.
 
@@ -14,11 +14,13 @@ Go code from a TIA Portal project: `generate go` and `generate marker`. Built on
 - **`generate go`** (experimental) writes a Go file for go-s7comm from the files that TIA Portal exports, offline: a structure for each data block and type, and a typed name for each data block, member and tag with a known place. `--name` takes a part, `--rename` settles two names that become one in Go, and `--package` names the package. A data block, type or tag that cannot be read is a line on stderr and a comment in the code; the parts of the export that are none of these are counted. The same files and flags give the same code. A file that it wrote is replaced, and any other only with `--overwrite`.
 - **`generate go --writable`** (experimental) names single values that the code can also write. The project has to permit it in an export in XML, a manifest has to verify the offsets, and the data block has to end with a marker. No flag gets around that, and the program has to permit each write.
 - **`generate marker`** shows the start values of that marker, which a person enters in TIA Portal.
+- **`project` and `generate` know every data type of STEP 7 V20,** or say why one is not supported. A data block with an `IEC_TIMER` or another type of the controller has offsets now: what is inside that type is not documented and is left out, and the values around it can be read.
+- **Named value types** (`.nvt`, S7-1500): taken from a directory, shown by `project inspect` (`named_types` in the JSON), and read by generated code as the type that they are made of. They follow the syntax that Siemens documents; no file of TIA Portal was at hand.
 - Shell completion of `project` and `generate` completes the files that TIA Portal exports, and `.json` for `--manifest`.
 
 ### Changed
 
-- **`project inspect`, `validate` and `diff` can have more issues for an export in XML.** go-s7comm v0.29.0 reports everything in a data block or type that it does not know. So `validate` can end with exit 1 for an export that had no finding before.
+- **`project inspect`, `validate` and `diff` can have more issues for an export in XML.** go-s7comm reports everything in a data block or type that it does not know, by Siemens' own XML schemas. So `validate` can end with exit 1 for an export that had no finding before.
 
 ### Tests
 

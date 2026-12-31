@@ -22,7 +22,7 @@ import (
 const maxFiles = 10_000
 
 // extensions are those of the files that are taken from a directory.
-var extensions = []string{".db", ".udt", ".scl", ".xml"}
+var extensions = []string{".db", ".udt", ".nvt", ".scl", ".xml"}
 
 // Load reads a project from files and directories. Of a directory it takes the
 // files with the extensions of an export, those of its subdirectories too, and
