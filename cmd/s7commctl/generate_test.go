@@ -90,8 +90,8 @@ func TestGenerateGoFile(t *testing.T) {
 	wantField(t, first, "Motor", "go")
 	wantField(t, first, "verified", "state")
 	wantField(t, first, false, "writable")
-	if omitted := result["omitted"].([]any); len(omitted) != 0 {
-		t.Errorf("omitted %v", omitted)
+	if omitted, notRead := result["omitted"].([]any), result["not_read"].([]any); len(omitted) != 0 || len(notRead) != 0 {
+		t.Errorf("omitted %v, not read %v", omitted, notRead)
 	}
 	m = runCLI(t, "generate", "go", driveExport, "--output", filepath.Join(t.TempDir(), "plc.go"), "--format", "json").ok(t).jsonOut(t)
 	left := field(t, m, "result").(map[string]any)["omitted"].([]any)
@@ -136,6 +136,7 @@ func TestGenerateGoOutputErrors(t *testing.T) {
 		runCLI(t, "generate", "go", dir, "--overwrite", "--output", file).exits(t, code, text)
 	}
 	at(out, 2, "is a directory, a link or a device")
+	at(filepath.Join(out, "new")+string(filepath.Separator), 2, "is a directory: want the name of a file")
 	at(filepath.Join(out, "no", "plc.go"), 10, "write the output")
 	target := filepath.Join(out, "target.go")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
@@ -182,6 +183,7 @@ func TestGenerateGoErrors(t *testing.T) {
 	}{
 		{2, "requires at least 1 arg", nil},
 		{2, "unknown format", []string{dir, "--format", "table"}},
+		{2, "--package has no name", []string{dir, "--package", ""}},
 		{2, "want PLC-NAME=GoName", []string{dir, "--rename", "Motor"}},
 		{2, "want PLC-NAME=GoName", []string{dir, "--rename", "=Motor"}},
 		{2, "want PLC-NAME=GoName", []string{dir, "--rename", "Motor="}},
@@ -194,6 +196,7 @@ func TestGenerateGoErrors(t *testing.T) {
 		{3, "ExternalWritable", append(drive[:3:3], "--writable", "Drive.Hours")},
 		{3, "gen: not writable", append(drive[:3:3], "--writable", "Drive.LayoutMarker[0]")},
 		{3, "gen: not writable", append(drive[:3:3], "--writable", "Drive")},
+		{3, "gen: not writable", append(drive[:3:3], "--writable", "Drive.Nothing")},
 	} {
 		r := runCLI(t, append([]string{"generate", "go"}, tc.args...)...)
 		r.exits(t, tc.code, tc.text)
@@ -213,6 +216,110 @@ func TestGenerateGoWritable(t *testing.T) {
 	r.has(t, "DriveSetpointWritable")
 	if strings.Contains(r.stdout, "DriveEnableWritable") || !strings.Contains(r.stderr, "warning: writes from generated code are experimental, were tried with simulators only, and are no safety function") {
 		t.Errorf("with --writable:\n%s\n%s", r.stdout, r.stderr)
+	}
+}
+
+// The parts of an export that are no global data block are counted, and named in the JSON.
+func TestGenerateGoNotRead(t *testing.T) {
+	dir := t.TempDir()
+	export := strings.Replace(readFile(t, driveExport), "</Document>", `<SW.Blocks.InstanceDB ID="900"><AttributeList><Name>PumpInst</Name></AttributeList></SW.Blocks.InstanceDB></Document>`, 1)
+	file := filepath.Join(dir, "Drive.xml")
+	if err := os.WriteFile(file, []byte(export), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"generate", "go", file, "--manifest", driveManifest, "--writable", "Drive.Setpoint", "--output", filepath.Join(dir, "plc.go"), "--format", "json"}
+	r := runCLI(t, args...).ok(t)
+	if !strings.Contains(r.stderr, "not read: 1 part(s) of the files") {
+		t.Errorf("stderr %q", r.stderr)
+	}
+	result := field(t, r.jsonOut(t), "result").(map[string]any)
+	notRead := result["not_read"].([]any)
+	if len(notRead) != 1 {
+		t.Fatalf("not_read %v", notRead)
+	}
+	wantField(t, notRead[0].(map[string]any), "left-out", "reason")
+	if text := field(t, notRead[0].(map[string]any), "text").(string); !strings.Contains(text, "PumpInst") {
+		t.Errorf("text %q", text)
+	}
+	writable := 0
+	for _, v := range result["values"].([]any) {
+		if v.(map[string]any)["writable"].(bool) {
+			writable++
+		}
+	}
+	if writable != 1 {
+		t.Errorf("%d writable names", writable)
+	}
+}
+
+func TestRenameMap(t *testing.T) {
+	m, err := renameMap([]string{`Motor."a=b"=AB`})
+	if err != nil || m[`Motor."a=b"`] != "AB" {
+		t.Errorf("%v, %v", m, err)
+	}
+}
+
+// The name of the file is given to the system as it is: "link/.." is not "."
+func TestGenerateGoOutputThroughLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "far", "dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "near"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "far", "dir"), filepath.Join(root, "near", "link")); err != nil || runtime.GOOS == "windows" {
+		t.Skip("no symbolic links that work as on Unix")
+	}
+	name := filepath.Join(root, "near", "link") + "/../plc.go"
+	for _, pkg := range []string{"one", "two"} { // a new file, and one that is replaced
+		runCLI(t, "generate", "go", motorProject(t), "--package", pkg, "--output", name).ok(t)
+		if got := readFile(t, filepath.Join(root, "far", "plc.go")); !strings.Contains(got, "package "+pkg+"\n") {
+			t.Errorf("%s: %s", pkg, got)
+		}
+	}
+	// A name without a directory.
+	t.Chdir(filepath.Join(root, "near"))
+	for _, pkg := range []string{"one", "two"} {
+		runCLI(t, "generate", "go", motorProject(t), "--package", pkg, "--output", "plc.go").ok(t)
+	}
+	if got := readFile(t, "plc.go"); !strings.Contains(got, "package two\n") {
+		t.Error(got)
+	}
+}
+
+// A stdout that takes nothing is an error of every command here.
+func TestGenerateStdoutFails(t *testing.T) {
+	dir := motorProject(t)
+	marker := []string{"generate", "marker", driveExport, "--manifest", driveManifest, "--block", "Drive"}
+	for _, args := range [][]string{
+		{"generate", "go", dir},
+		{"generate", "go", dir, "--output", filepath.Join(t.TempDir(), "a.go")},
+		{"generate", "go", dir, "--output", filepath.Join(t.TempDir(), "a.go"), "--format", "json"},
+		marker, append(marker[:len(marker):len(marker)], "--format", "json"),
+	} {
+		resetCommands(t.Context())
+		closed, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = closed.Close()
+		old := os.Stdout
+		os.Stdout = closed
+		rootCmd.SetArgs(args)
+		err = rootCmd.ExecuteContext(t.Context())
+		os.Stdout = old
+		if exitCode(err) != 10 {
+			t.Errorf("%v: exit %d, %v", args, exitCode(err), err)
+		}
+	}
+	resetCommands(t.Context())
+}
+
+func TestErrorText(t *testing.T) {
+	got := errorText(errors.New("a\x1b[31m\u009bb\nc ä"))
+	if got != `a\x1b[31m\xc2\x9bb`+"\nc ä" {
+		t.Errorf("%q", got)
 	}
 }
 

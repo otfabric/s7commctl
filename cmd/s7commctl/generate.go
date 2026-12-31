@@ -4,6 +4,7 @@ package s7commctl
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/otfabric/go-s7comm/gen"
+	"github.com/otfabric/go-s7comm/project"
 	"github.com/spf13/cobra"
 
 	"github.com/otfabric/s7commctl/internal/app/config"
@@ -58,9 +60,11 @@ not have then does not compile.
 ` + projectPathsUsageText + `
 
 What cannot be read, such as a block with optimized access, is a line on stderr and a comment
-in the code; the exit code is still 0. The same files and flags give the same code. The code
-goes to stdout without --output, whatever --format says. A file that this command wrote is
-replaced, and any other only with --overwrite.
+in the code; the exit code is still 0. Instance data blocks, functions and other parts that are
+no global data block are only counted there: "project validate" lists them. The same files and
+flags give the same code. The code goes to stdout without --output, whatever --format says. A
+file that this command wrote is replaced, and any other only with --overwrite; a directory, a
+link or a device never is.
 
 The code reads. With --writable it can also write the values that are named, one by one. That
 is EXPERIMENTAL, was tried with simulators only, and is no safety function. The project has to
@@ -84,7 +88,8 @@ change of the data block or of who may write to it. This command only shows them
 ` + projectPathsUsageText + `
 
 Take them from the export in XML that the code is made from: a source file (.db) does not have
-all restrictions, and gives other values.`,
+all restrictions, and gives other values. That there are values does not say that the project
+permits a write: generate go --writable checks that, and refuses blocks of a safety program.`,
 	Example: `  s7commctl generate marker ./export --manifest plant.json --block Drive`,
 	Args:    cobra.MinimumNArgs(1),
 	RunE:    runGenerateMarker,
@@ -135,6 +140,9 @@ func runGenerateGo(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if c.Package == "" {
+		return ExitUsage(errors.New("--package has no name"))
+	}
 	renames, err := renameMap(c.renames)
 	if err != nil {
 		return ExitUsage(err)
@@ -157,6 +165,10 @@ func runGenerateGo(_ *cobra.Command, args []string) error {
 	for _, o := range code.Omitted {
 		_, _ = fmt.Fprintf(os.Stderr, "not in the code: %s: %s\n", output.Printable(o.Name), output.Printable(o.Why))
 	}
+	notRead := leftOut(p)
+	if n := len(notRead); n > 0 {
+		_, _ = fmt.Fprintf(os.Stderr, "not read: %d part(s) of the files that are no global data block, type or tag, such as instance data blocks and functions; project validate lists them\n", n)
+	}
 	if len(c.writable) > 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "warning: writes from generated code are experimental, were tried with simulators only, and are no safety function")
 	}
@@ -165,15 +177,36 @@ func runGenerateGo(_ *cobra.Command, args []string) error {
 		_, err := os.Stdout.Write(code.Source)
 		return exitOutput(err)
 	case asJSON:
-		output.PrintJSON(map[string]any{"request": map[string]any{"paths": args}, "result": generatedMap(c, code, written)})
+		result := generatedMap(c, code, written)
+		result["not_read"] = issueMaps(notRead)
+		return printJSON(map[string]any{"request": map[string]any{"paths": args}, "result": result})
 	default:
 		did := "wrote"
 		if !written {
 			did = "no change in"
 		}
-		fmt.Printf("%s %s: package %s, %d names, %d left out\n", did, output.Printable(c.Output), c.Package, len(code.Values), len(code.Omitted))
+		_, err := fmt.Printf("%s %s: package %s, %d names, %d left out\n", did, output.Printable(c.Output), c.Package, len(code.Values), len(code.Omitted))
+		return exitOutput(err)
 	}
-	return nil
+}
+
+// leftOut returns the parts of the files that the reader does not take into the project, so
+// that package gen does not know of them.
+func leftOut(p *project.Project) []project.Issue {
+	var out []project.Issue
+	for _, i := range p.Issues {
+		if i.Reason == project.ReasonLeftOut {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// printJSON is output.PrintJSON with an exit code for a stdout that takes nothing.
+func printJSON(v any) error {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	_, err := os.Stdout.Write(append(b, '\n'))
+	return exitOutput(err)
 }
 
 func generatedMap(c *generateGoConfig, code *gen.Code, written bool) map[string]any {
@@ -214,15 +247,15 @@ func runGenerateMarker(_ *cobra.Command, args []string) error {
 		values[i] = fmt.Sprintf("16#%08X", w)
 	}
 	if asJSON {
-		output.PrintJSON(map[string]any{"request": map[string]any{"paths": args, "block": c.Block},
+		return printJSON(map[string]any{"request": map[string]any{"paths": args, "block": c.Block},
 			"result": map[string]any{"block": b.Name, "member": gen.MarkerName, "start_values": values}})
-		return nil
 	}
-	fmt.Printf("Start values of %s in %s:\n", gen.MarkerName, output.Printable(b.Name))
+	text := fmt.Sprintf("Start values of %s in %s:\n", gen.MarkerName, output.Printable(b.Name))
 	for i, v := range values {
-		fmt.Printf("  %s[%d]  %s\n", gen.MarkerName, i, v)
+		text += fmt.Sprintf("  %s[%d]  %s\n", gen.MarkerName, i, v)
 	}
-	return nil
+	_, err = os.Stdout.WriteString(text)
+	return exitOutput(err)
 }
 
 // generatedBy is how the code begins. A file that begins so may be written again.
@@ -232,7 +265,9 @@ const generatedBy = "// Code generated by go-s7comm/gen "
 // it already keeps its time. A file that begins otherwise than generated code is replaced
 // only with overwrite, and nothing but a file ever is.
 func writeGenerated(name string, code []byte, overwrite bool) (bool, error) {
-	name = filepath.Clean(name)
+	if os.IsPathSeparator(name[len(name)-1]) {
+		return false, ExitUsage(fmt.Errorf("--output %s is a directory: want the name of a file", name))
+	}
 	info, err := os.Lstat(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -276,7 +311,12 @@ func createFile(name string, data []byte) error {
 // replaceFile gives the file the new content in one step, so that a failure leaves the old
 // one.
 func replaceFile(name string, data []byte, mode fs.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(name), ".s7commctl-*")
+	// Not filepath.Dir: it takes "link/.." away, which can be another directory.
+	dir, _ := filepath.Split(name)
+	if dir == "" {
+		dir = "."
+	}
+	f, err := os.CreateTemp(dir, ".s7commctl-*")
 	if err != nil {
 		return err
 	}

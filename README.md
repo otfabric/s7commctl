@@ -509,14 +509,14 @@ The code is for programs that use [go-s7comm](https://github.com/otfabric/go-s7c
 speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a float32
 ```
 
-- Check the export with `project validate` first. Only blocks with standard access and a number can be read; what is left out is a line on stderr and a comment in the code, with the reason, and the exit code is still 0. A manifest gives the numbers that source files lack.
-- The same files and flags give the same code, and a file with that content is not written again. A file that `generate go` wrote is replaced; any other one needs `--overwrite`. So it can stand in a `//go:generate` line.
+- Check the export with `project validate` first. Only blocks with standard access and a number can be read; any other one is a line on stderr and a comment in the code, with the reason, and the exit code is still 0. Instance data blocks, functions and other parts of the export that are no global data block are only counted on stderr; `project validate` lists them. A manifest gives the numbers that source files lack.
+- The same files and flags give the same code, and a file with that content is not written again. A file that `generate go` wrote is replaced; any other one needs `--overwrite`, and a directory, a link or a device never is. So it can stand in a `//go:generate` line.
 - `--name Motor` takes only that block or tag and the types it needs. `--rename Motor.bOn=Running` gives a Go name where two names of the PLC become the same.
 - The generated code is experimental: it may look different after a minor release.
 
 **Code that writes** is experimental too, was tried with simulators only, and is not for production. It is no safety function and replaces no interlock in the PLC. `generate go` writes to no PLC; it decides what a program could write:
 
-1. The data block is in an export in XML, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
+1. The data block is in an export in XML, belongs to no safety program, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
 2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal, load the block and export it again. Do so after each change of the block or of who may write to it.
 3. `s7commctl generate go ./export --manifest plant.json --writable Drive.Setpoint --output plc/plc.go` names each value to write, one by one. A value that the project forbids is an error, and there is no code. No flag gets around that.
 4. The program permits each write in a function of its own, and the code compares the length and the marker of the block with those in the PLC before it. What that shows and what it cannot is in go-s7comm's [API.md](https://github.com/otfabric/go-s7comm/blob/main/API.md#writes-from-generated-code).

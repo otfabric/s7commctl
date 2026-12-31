@@ -11,7 +11,7 @@ Go code from a TIA Portal project: `generate go` and `generate marker`. Built on
 
 ### Added
 
-- **`generate go`** (experimental) writes a Go file for go-s7comm from the files that TIA Portal exports, offline: a structure for each data block and type, and a typed name for each data block, member and tag with a known place. `--name` takes a part, `--rename` settles two names that become one in Go, and `--package` names the package. What cannot be read is a line on stderr and a comment in the code. The same files and flags give the same code. A file that it wrote is replaced, and any other only with `--overwrite`.
+- **`generate go`** (experimental) writes a Go file for go-s7comm from the files that TIA Portal exports, offline: a structure for each data block and type, and a typed name for each data block, member and tag with a known place. `--name` takes a part, `--rename` settles two names that become one in Go, and `--package` names the package. A data block, type or tag that cannot be read is a line on stderr and a comment in the code; the parts of the export that are none of these are counted. The same files and flags give the same code. A file that it wrote is replaced, and any other only with `--overwrite`.
 - **`generate go --writable`** (experimental) names single values that the code can also write. The project has to permit it in an export in XML, a manifest has to verify the offsets, and the data block has to end with a marker. No flag gets around that, and the program has to permit each write.
 - **`generate marker`** shows the start values of that marker, which a person enters in TIA Portal.
 - Shell completion of `project` and `generate` completes the files that TIA Portal exports, and `.json` for `--manifest`.

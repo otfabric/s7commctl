@@ -144,7 +144,8 @@ Only with `--output` and a file: without it, stdout has the code. `request`: `pa
 | `file`, `package` | string |
 | `written` | boolean; false when the file had this code already |
 | `values` | array of the names in the code: `name` (in the PLC), `go`, `state` (`computed`, `verified`, `given`), `writable` (boolean: this name writes the value) |
-| `omitted` | array of what cannot be read: `name`, `reason` |
+| `omitted` | array of the data blocks, types and tags that cannot be read: `name`, `reason` |
+| `not_read` | array of the other parts of the files, such as instance data blocks and functions: issues, as in `project inspect` |
 
 ### `generate marker`
 

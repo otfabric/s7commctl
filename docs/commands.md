@@ -199,7 +199,7 @@ Write Go types and typed names of the data blocks and tags
 
 A PATH is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.scl` and `.xml` file in it and below. Give all files of one controller together.
 
-The code goes to stdout without `--output`, whatever `--format` says. With it, a file that this command wrote is replaced, any other only with `--overwrite`, and one that has the code already is not written; `--format json` then says what the code has. What cannot be read is a line on stderr and a comment in the code, and the exit code is still 0. After an error the file is as it was.
+The code goes to stdout without `--output`, whatever `--format` says. With it, a file that this command wrote is replaced, any other only with `--overwrite`, a directory, a link or a device never, and one that has the code already is not written; `--format json` then says what the code has. A data block, type or tag that cannot be read is a line on stderr and a comment in the code, and the exit code is still 0. Instance data blocks, functions and other parts of the files are only counted on stderr (`not_read` in the JSON has them); `project validate` lists them. After an error the file is as it was.
 
 `--writable` is experimental, was tried with simulators only, and is no safety function. The value has to be in an export in XML that permits the write, with offsets verified by a manifest, in a data block that ends with the marker that `generate marker` shows; anything else is an error (exit 3) and no code. The README has [the steps](../README.md#18-go-code-from-a-tia-portal-project).
 
@@ -220,7 +220,7 @@ Show the start values of the layout marker of a data block
 
 `s7commctl generate marker PATH...`
 
-The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them. Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values.
+The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them. Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
 
 | Flag | Type | Meaning |
 |---|---|---|
