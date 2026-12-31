@@ -2,7 +2,7 @@
 
 ## v0.16.0
 
-**Status:** draft
+**Date:** 2026-12-31
 **Previous release:** v0.15.0
 
 Go code from a TIA Portal project: `generate go` and `generate marker`. Built on go-s7comm v0.30.0 (was v0.28.0; go-s7comm RELEASE.md, v0.29.0 and v0.30.0).
