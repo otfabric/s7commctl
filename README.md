@@ -491,6 +491,7 @@ s7commctl project diff ./export-old ./export-new
 
 - `inspect --block` lists each value with its offset, type and start value: what `read --db`, `--offset` and `--type` need.
 - Offsets exist only for blocks with **standard** access. With optimized access, the default of the S7-1200 and S7-1500, classic S7 cannot read a block, and it is shown without offsets.
+- What is inside a type of the controller, such as `IEC_TIMER`, is not documented by Siemens and is not shown. The values around it have their offsets. go-s7comm has [the list of types](https://github.com/otfabric/go-s7comm/blob/main/docs/DATA-TYPES.md).
 - The offsets are computed from the declaration. A manifest with the offsets that TIA Portal shows verifies them, and gives block numbers that source files lack. For an S7-300 or S7-400 it also says the CPU family, without which there are no offsets: `{"format": "s7-manifest/1", "source": "…", "family": "S7-300", "blocks": {}}`.
 - `diff` ends with exit 1 when anything differs, moved offsets included.
 - None of this says that a PLC runs this project.

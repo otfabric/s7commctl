@@ -521,6 +521,22 @@ The values of the block, for scripts:
 s7commctl project inspect ./export --block DB_AI --format json | jq -r '.result.values[] | [.offset, .type, .path] | @tsv'
 ```
 
+A data block with a timer in it, and a value of a named value type (`.nvt`, S7-1500). What is inside the timer is not shown, and the value after it has its offset:
+
+```bash
+s7commctl project inspect ./export --block Press
+```
+
+```
+Press DB?, standard access, computed, 24 bytes
+
+OFFSET  TYPE       PATH   START           COMMENT
+0.0     Int        Count                  parts
+2.0     IEC_TIMER  Hold
+18.0    nvtMode    Mode   "nvtMode"#AUTO
+20.0    Real       Force                  kN
+```
+
 Which offsets moved between two exports:
 
 ```bash

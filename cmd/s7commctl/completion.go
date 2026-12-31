@@ -23,7 +23,7 @@ var (
 
 // plcExports are the extensions of the files that TIA Portal exports. A shell completes
 // directories too.
-var plcExports = []string{"db", "udt", "scl", "xml"}
+var plcExports = []string{"db", "udt", "nvt", "scl", "xml"}
 
 func init() {
 	rootCmd.AddCommand(completionCmd)

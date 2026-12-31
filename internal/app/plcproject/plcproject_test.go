@@ -71,7 +71,7 @@ func load(t *testing.T, paths ...string) *project.Project {
 func TestLoad_Directory(t *testing.T) {
 	udt, db, _ := strings.Cut(motor, "DATA_BLOCK")
 	dir := write(t, t.TempDir(), map[string]string{
-		"types/Axis.UDT": udt, "Motor.db": "DATA_BLOCK" + db,
+		"types/Axis.UDT": udt, "types/Mode.nvt": "TYPE nvtMode : USInt ( OFF := 0, AUTO := 1 ); END_TYPE", "Motor.db": "DATA_BLOCK" + db,
 		"Thumbs.db": "\xff\xfe", ".hidden.db": "\xff", ".git/x.xml": "\xff", "notes.txt": "\xff",
 	})
 	p := load(t, dir)
@@ -79,10 +79,10 @@ func TestLoad_Directory(t *testing.T) {
 	for _, s := range p.Sources {
 		names = append(names, s.Name)
 	}
-	if !slices.Equal(names, []string{"Motor.db", "types/Axis.UDT"}) {
+	if !slices.Equal(names, []string{"Motor.db", "types/Axis.UDT", "types/Mode.nvt"}) {
 		t.Errorf("sources %v", names)
 	}
-	if p.Block("motor") == nil || p.Type("axis") == nil || len(p.Issues) != 0 {
+	if p.Block("motor") == nil || p.Type("axis") == nil || p.NamedType("NVTMODE") == nil || len(p.Issues) != 0 {
 		t.Errorf("project %+v", p)
 	}
 	if p := load(t, filepath.Join(dir, "Motor.db"), filepath.Join(dir, "types", "Axis.UDT")); len(p.Sources) != 2 || p.Sources[1].Name != "Axis.UDT" {
@@ -93,12 +93,12 @@ func TestLoad_Directory(t *testing.T) {
 func TestLoad_Refused(t *testing.T) {
 	dir := write(t, t.TempDir(), map[string]string{"empty/readme.txt": "", "bad/a.db": "\xff", "two/a.db": motor, "three/a.db": motor})
 	for name, paths := range map[string][]string{
-		"no such file":        {filepath.Join(dir, "none.db")},
-		"no .db, .udt":        {filepath.Join(dir, "empty")},
-		"not a TIA Portal":    {filepath.Join(dir, "bad")},
-		"two sources of one":  {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
-		"not a regular file":  {os.DevNull},
-		"no .db, .udt, .scl,": {},
+		"no such file":              {filepath.Join(dir, "none.db")},
+		"no .db, .udt":              {filepath.Join(dir, "empty")},
+		"not a TIA Portal":          {filepath.Join(dir, "bad")},
+		"two sources of one":        {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
+		"not a regular file":        {os.DevNull},
+		"no .db, .udt, .nvt, .scl,": {},
 	} {
 		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%v: %v, want %q", paths, err, name)

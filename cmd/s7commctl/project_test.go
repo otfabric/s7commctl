@@ -84,6 +84,42 @@ func manifestFile(t *testing.T, blocks string) string {
 // motorManifest gives every offset that Motor needs to be verified.
 const motorManifest = `"Motor": {"number": 12, "size": 16, "offsets": {"Count": "0.0", "Axis": "4.0", "Axis[1].Speed": "4.0", "Axis[1].Ready": "6.0", "Axis[2]": "8.0", "Pos": "12.0", "Pos.X": "12.0"}}`
 
+// pressBlock has a type of the controller and one of a named value type.
+const pressBlock = `DATA_BLOCK "Press"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   STRUCT
+      Count : Int;   // parts
+      Hold : IEC_TIMER;
+      Mode : "nvtMode" := "nvtMode"#AUTO;
+      Force : Real;   // kN
+   END_STRUCT;
+BEGIN
+END_DATA_BLOCK
+`
+
+// TestProjectTypes: the values around a type of the controller have their offsets, and
+// a named value type is taken from a directory.
+func TestProjectTypes(t *testing.T) {
+	dir := projectDir(t, map[string]string{"Press.db": pressBlock, "Mode.nvt": "TYPE\n   nvtMode : USInt ( OFF := 0, AUTO := 1 ) := OFF;\nEND_TYPE\n"})
+	runCLI(t, "project", "inspect", dir).ok(t).has(t, "Named value types: 1", "nvtMode  USInt  2 values", "Press  DB?  standard  computed")
+	runCLI(t, "project", "inspect", dir, "--block", "Press").ok(t).has(t, "0.0 ", "2.0 ", "18.0", "20.0", "nvtMode", "kN")
+	runCLI(t, "project", "validate", dir).ok(t).has(t, "0 findings")
+
+	m := runCLI(t, "project", "inspect", dir, "--format", "json").ok(t).jsonOut(t)
+	named := field(t, m, "result", "named_types").([]any)[0].(map[string]any)
+	wantField(t, named, "USInt", "of")
+	wantField(t, named, "OFF", "default")
+	wantField(t, named["values"].([]any)[1].(map[string]any), "1", "value")
+
+	out := filepath.Join(t.TempDir(), "plc.go")
+	runCLI(t, "generate", "go", dir, "--manifest", manifestFile(t, `"Press": {"number": 7}`), "--output", out).ok(t)
+	code, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(code), "Force") || !strings.Contains(string(code), "IEC_TIMER") {
+		t.Errorf("%v\n%s", err, code)
+	}
+}
+
 func TestProjectInspect(t *testing.T) {
 	dir := motorProject(t)
 	runCLI(t, "project", "inspect", dir).ok(t).has(t,

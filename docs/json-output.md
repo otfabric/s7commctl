@@ -119,6 +119,7 @@ A candidate has `rack`, `slot`, `stage`, `status`, `pdu_size`, `confirmed_by`, `
 |---|---|
 | `sources` | array: `name`, `format` (`tia-source`, `openness-xml`), `tool`, `sha256` (strings), `size` (number) |
 | `types` | array: `name`, `comment`, `members` |
+| `named_types` | array of the named value types of an S7-1500: `name`, `of` (the type of the values), `default` (as written, or `""`), `values` (`name`, `value` as written) |
 | `blocks` | array: `name`, `number` (null when it is not known), `access` (`standard`, `optimized`, `unspecified`), `of` (the type a block is declared of, or null), `state` (`declared`, `computed`, `verified`), `size` and `digest` (null without a layout), `title`, `comment`, `notes` (issues), `members` |
 | `tag_tables` | array: `name`, `tags` (`name`, `type`, `address`, `state`, `comment`), `constants` (`name`, `type`, `value`, `comment`) |
 | `issues` | array of what was not understood or left out: `source`, `line`, `in`, `member`, `reason`, `text` |

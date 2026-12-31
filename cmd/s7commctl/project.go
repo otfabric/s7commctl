@@ -40,14 +40,14 @@ var (
 	inspectConfig         = projectInspectConfig{Limit: 10_000, Format: "text"}
 	projectValidateConf   = projectValidateConfig{Format: "text"}
 	projectDiffConf       = projectDiffConfig{Format: "text"}
-	projectPathsUsageText = "A PATH is a file that TIA Portal exported, or a directory: then every .db, .udt, .scl and\n.xml file in it and below. Give all files of one controller together."
+	projectPathsUsageText = "A PATH is a file that TIA Portal exported, or a directory: then every .db, .udt, .nvt, .scl\nand .xml file in it and below. Give all files of one controller together."
 )
 
 var projectCmd = &cobra.Command{
 	Use:   "project",
 	Short: "Read exports of a TIA Portal project, offline",
 	Long: `Read the data blocks, types and tags of a PLC project from the files that TIA Portal
-exports: source files (.db, .udt, .scl) and the XML of TIA Portal Openness. These
+exports: source files (.db, .udt, .nvt, .scl) and the XML of TIA Portal Openness. These
 commands work offline. They read the given files, connect to nothing, change nothing
 and run nothing of the program. They do not say whether a PLC runs this project.`,
 }
@@ -176,6 +176,12 @@ func printProject(w io.Writer, p *project.Project, layouts []*project.Layout) er
 	for _, t := range p.Types {
 		row(t.Name, fmt.Sprintf("%d members", len(t.Members)), t.Comment)
 	}
+	if len(p.NamedTypes) > 0 { // only an S7-1500 has them
+		_, _ = fmt.Fprintf(tw, "Named value types: %d\n", len(p.NamedTypes))
+	}
+	for _, t := range p.NamedTypes {
+		row(t.Name, t.Base, fmt.Sprintf("%d values", len(t.Values)))
+	}
 	_, _ = fmt.Fprintf(tw, "Data blocks: %d\n", len(p.Blocks))
 	for i, b := range p.Blocks {
 		row(b.Name, blockNumberText(layouts[i].Number), string(b.Access), string(layouts[i].State), blockSizeText(layouts[i]), b.Title)
@@ -225,6 +231,14 @@ func projectMap(p *project.Project, layouts []*project.Layout) map[string]any {
 	for _, t := range p.Types {
 		types = append(types, map[string]any{"name": t.Name, "comment": t.Comment, "members": memberMaps(t.Members)})
 	}
+	named := make([]map[string]any, 0, len(p.NamedTypes))
+	for _, t := range p.NamedTypes {
+		values := make([]map[string]any, 0, len(t.Values))
+		for _, v := range t.Values {
+			values = append(values, map[string]any{"name": v.Name, "value": v.Value})
+		}
+		named = append(named, map[string]any{"name": t.Name, "of": t.Base, "default": t.Default, "values": values})
+	}
 	blocks := make([]map[string]any, 0, len(p.Blocks))
 	for i, b := range p.Blocks {
 		m := blockMap(&b, layouts[i])
@@ -244,7 +258,7 @@ func projectMap(p *project.Project, layouts []*project.Layout) map[string]any {
 		}
 		tables = append(tables, map[string]any{"name": t.Name, "tags": tags, "constants": constants})
 	}
-	return map[string]any{"sources": sourceMaps(p), "types": types, "blocks": blocks, "tag_tables": tables, "issues": issueMaps(p.Issues)}
+	return map[string]any{"sources": sourceMaps(p), "types": types, "named_types": named, "blocks": blocks, "tag_tables": tables, "issues": issueMaps(p.Issues)}
 }
 
 func sourceMaps(p *project.Project) []map[string]any {
