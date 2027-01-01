@@ -60,7 +60,7 @@ Other failures print a message on stderr and nothing on stdout. Exception: once 
 
 ### `fingerprint`
 
-`result`: `cpu_type`, `order_number`, `firmware_ver`, `module_name` (string or null); `cpu_generation`, `accepted_tsap` (string); `protection` (string, or null when the protection level could not be read); `protection_error` (string: why it could not be read; null when it was read); `pdu_size`, `max_amq_calling`, `max_amq_called`, `detected_rack`, `detected_slot` (number); `supports_read`, `write_likely_allowed`, `supports_szl`, `upload_probe_ok`, `supports_pi` (boolean). `accepted_tsap` is the remote TSAP in decimal. `supports_szl` is true whenever the command got this far, and `supports_pi` is not probed and stays false. `write_likely_allowed` is true only when the protection level was read and is "No Protection"; an unknown level gives false. **It is concluded from that level and nothing else,** and no write is tried: PUT/GET permission, optimized access and write-protected data blocks are not considered, so it can be true where every write is refused, also together with `supports_read` false.
+`result`: `cpu_type`, `order_number`, `firmware_ver`, `module_name` (string or null); `cpu_generation`, `accepted_tsap` (string); `protection` (string, or null when the protection level could not be read); `protection_error` (string: why it could not be read; null when it was read); `pdu_size`, `max_amq_calling`, `max_amq_called`, `detected_rack`, `detected_slot` (number); `supports_read`, `write_likely_allowed`, `supports_szl`, `upload_probe_ok`, `supports_pi` (boolean). `accepted_tsap` is the remote TSAP in decimal. `supports_szl` is true whenever the command got this far, and `supports_pi` is not probed and stays false. `supports_read` is whether one read, of MB0, was answered. `write_likely_allowed` is true only when the protection level was read and is "No Protection"; an unknown level gives false. It is false too when the CPU answered that read with the error that it is not allowed (item code `0x03`, or an error for the whole request such as `0x8104`, as without PUT/GET permission). `supports_read` can also be false because the CPU has no such address, or because no answer came: that says nothing about a write, and `write_likely_allowed` can be true then. **It is concluded from these and nothing else,** and no write is tried: PUT/GET permission, optimized access and write-protected data blocks are not considered, so it can be true where every write is refused.
 
 ### `diagnostic`
 
@@ -218,7 +218,7 @@ Each line on stderr about what is missing has the same `name` and `reason` as th
 
 | Text | Meaning |
 |---|---|
-| `dropped, since stdout was too slow` | 1024 lines were waiting already |
+| `dropped, since stdout was too slow` | 1024 lines or 8 MiB were waiting already |
 | `after an error of stdout` | The line that failed, and all after it |
 | `not written in time at the end` | They still waited one second after the end |
 | `dropped by the simulated controller` | Events of the scenario, of which too many came at once |

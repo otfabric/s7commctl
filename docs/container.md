@@ -24,10 +24,12 @@ Your client connects to `127.0.0.1`, port 1102, and any rack and slot. A client 
 
 | | What it lets in | When |
 |---|---|---|
-| `--insecure-allow-any-client` | Everybody who reaches the port. They read and write the simulated memory | The port is published on `127.0.0.1` only, or not at all and the clients are in the same Docker network |
+| `--insecure-allow-any-client` | Everybody who reaches the port. They read and write the simulated memory | The port is published on `127.0.0.1` only or not at all, **and** you trust every container in the same Docker network |
 | `--allow-client <IP address>` | That address, repeatable | You know the address that `serve` sees |
 
 Neither is authentication. Classic S7comm has none, and an IP address is only what the network says. Without `127.0.0.1:` in `-p`, Docker publishes the port to every network of the machine.
+
+**`127.0.0.1:` in `-p` is not the whole boundary.** It concerns the published port. Another container in the same Docker network goes to the address of this one and needs no published port, and without `--network` all containers are in one network. When others run on the machine, give this one and its clients a network of their own: `docker network create plc`, and `--network plc` for each.
 
 **The address that `serve` sees** is not always the one of the client:
 
@@ -100,7 +102,7 @@ services:
       plc: {condition: service_healthy}
 ```
 
-No port is published, so only the containers of this network reach it.
+Compose makes a network for these two, and no port is published. So no other container reaches it, unless it joins that network. The machine itself can, on Linux.
 
 ## What is in it
 

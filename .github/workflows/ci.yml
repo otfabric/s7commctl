@@ -47,46 +47,11 @@ jobs:
           go-version-file: go.mod
       - run: make e2e
 
-  # The image for both platforms, each on a machine of its own kind: what it promises, and the
-  # clients of others that read and write serve in it. Nothing is pushed. The release workflow
-  # does the same with the image of the release before that gets a tag.
   image:
-    name: Container image (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    name: Container image
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          # The newest patch of the version in go.mod, as the release workflow takes it: the
-          # scan looks at the standard library too.
-          go-version: "1.26"
-          check-latest: true
-      - run: make image-test
-      - run: make interop
-      - name: What the release workflow asks the registry
-        run: |
-          image=ghcr.io/otfabric/s7comm-interop-python
-          test "$(packaging/image-digest.sh "$image:v0.11.0")" = sha256:f60430b735d4814f32ccc7a6ecfee03917aef313ad5f1f425c9b98788d18dbc2
-          test "$(packaging/image-digest.sh "$image:never-published")" = none
-      - name: Scan (fixable CRITICAL and HIGH)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: s7commctl:local
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
+    uses: ./.github/workflows/image.yml
 
   # The tests on Windows, and those with the real s7commctl.exe: above all how serve ends there.
   windows:

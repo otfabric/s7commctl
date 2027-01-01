@@ -236,6 +236,7 @@ func TestFormatFingerprint_WriteLikely(t *testing.T) {
 		protection, writeLikely string
 	}{
 		{FingerprintView{Protection: "No Protection", WriteLikelyAllowed: true}, "No Protection", "yes, by the protection level"},
+		{FingerprintView{Protection: "No Protection"}, "No Protection", "no, since a read was refused"},
 		{FingerprintView{Protection: "Write Protected"}, "Write Protected", "no"},
 		{FingerprintView{ProtectionError: "refused"}, "unknown", "unknown"},
 	} {

@@ -1,0 +1,58 @@
+# The container image of a commit, for both platforms, each on a machine of its own kind: what it
+# promises, the clients of others that read and write serve in it, and a scan. Nothing is pushed.
+# ci.yml calls it for a pull request, and release.yml for the commit of a release, before
+# anything of it is published. release.yml does the same again with the image that gets the tag.
+name: Image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default does not have
+
+jobs:
+  image:
+    name: Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          # The newest patch of the version in go.mod, as the release workflow takes it: the
+          # scan looks at the standard library too.
+          go-version: "1.26"
+          check-latest: true
+      # With the files of a user who gives no rights to others: the image and the clients run as
+      # somebody else.
+      - run: umask 077 && make image-test && make interop
+      - name: What the release workflow asks the registry
+        run: |
+          image=ghcr.io/otfabric/s7comm-interop-python
+          test "$(packaging/image-digest.sh "$image:v0.11.0")" = sha256:f60430b735d4814f32ccc7a6ecfee03917aef313ad5f1f425c9b98788d18dbc2
+          test "$(packaging/image-digest.sh "$image:never-published")" = none
+          code=0
+          packaging/image-digest.sh ghcr.io/otfabric/no-image-has-this-name:1 || code=$?
+          test "$code" = 2
+      - name: Scan (fixable CRITICAL and HIGH)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: s7commctl:local
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table

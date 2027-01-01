@@ -31,10 +31,19 @@ The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMP
 
 ### Changed
 
-- **`fingerprint` says what "Write likely" is concluded from.** The table has the line `Write likely`, and under it what was not looked at: PUT/GET permission, optimized access and write-protected data blocks. `write_likely_allowed` in JSON has the same name and the same values as before. It is true when the protection level is "No Protection", and that is less than its name promises: it can be true where the PLC refuses every read and write.
+- **`fingerprint` says what "Write likely" is concluded from.** The table has the line `Write likely`, and under it what was not looked at: PUT/GET permission, optimized access and write-protected data blocks. A yes is no promise: no write is tried.
 
 ### Fixed
 
+- **`write_likely_allowed` of `fingerprint` is false when the PLC refuses a read as not allowed,** as one without PUT/GET permission can. Before, it was true for each PLC with the level "No Protection". A script that uses the value gets false there now. `supports_read` can also be false because an address is not there or no answer came, and that changes nothing.
+- **`serve`, for users of v0.17.0:**
+  - **An empty `--listen` is an error.** Before, it was every address of the machine and a free port. With `--allow-client` or `--insecure-allow-any-client`, a variable that was not set opened the simulator to the network.
+  - **A signal ends the start at once,** also while `serve` looks up a name, reads a large project or makes the simulated controller. Before, it ended after that.
+  - **A start that fails ends by itself when stderr takes nothing,** after at most 5 seconds. Before, it waited until a signal came.
+  - **The lines that wait for stdout are bounded to 8 MiB.** Before, only their number was: a scenario with very long names and a stdout that nobody reads could need about 1 GiB of memory. What does not fit is counted as missing.
+  - **`serve --check` with a port that cannot be,** such as 65536 or 00, is a usage error (exit 2). Before, it waited until `--timeout` and ended with 4, as if nobody listened yet. A signal also ends it when stdout takes nothing.
+  - **A scenario of more than 1 MiB** is refused without reading up to 64 MiB of it first.
+- **A line end in the name of a file is written as `\x0a` in an error message,** in all commands. Before, such a name could put lines of its own on stderr.
 - **The documents and the help of `generate marker`** say that a download can keep the old marker, and how to check it: see above.
 - **`diagnostic` says why the CPU state is not known,** in `cpu_state_error` in JSON and in the text. Before, it was `UNKNOWN` without a reason. `cpu_state` stays a string and the exit code stays 0.
 - **`diagnostic` shows the CPU state and the protection level also when the PLC refuses the diagnostic buffer:** in text before the error, and in JSON in `known`. Before, there was only the error. The exit code is that of the error, as before.
@@ -43,6 +52,7 @@ The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMP
 ### Known limitations
 
 - **Windows:** `taskkill` without `/F` does not end a `serve` without a window of its own, and with `/F` it ends at once, with exit 1 and maybe without its last lines. Ctrl-C and Ctrl-Break end it with 0 ([all cases](docs/commands.md#the-end-of-serve-on-windows)).
+- The simulated controller drops events when more than 1024 wait. If the one that says that the scenario failed were among them, `serve` would go on with values that stand still. No way to get there is known, since a scenario is checked before it starts.
 - The time zero of a scenario is near to the line `Listening`, and not exactly then.
 
 ### Tests

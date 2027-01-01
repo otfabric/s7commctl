@@ -61,6 +61,22 @@ func must(t *testing.T, args ...string) string {
 
 var confined = []string{"run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
 
+// shared returns a directory with files that a container can read, which runs as another user:
+// what a umask takes away is given back.
+func shared(t *testing.T, files map[string][]byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	err := os.Chmod(dir, 0o755)
+	for name, b := range files {
+		file := filepath.Join(dir, name)
+		err = errors.Join(err, os.WriteFile(file, b, 0o644), os.Chmod(file, 0o644))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // served is serve in a container: its address in the network of Docker, and its output.
 type served struct {
 	address        string
@@ -75,17 +91,18 @@ func serve(t *testing.T) *served {
 	if image == "" {
 		t.Fatal("S7COMMCTL_IMAGE is not set; run make interop")
 	}
-	mount := func(dir, to string) string {
-		from, err := filepath.Abs(dir)
+	files := map[string][]byte{}
+	for name, from := range map[string]string{"Drive.xml": "../e2e/testdata/drive", "manifest.json": "../e2e/testdata/drive", "scenario.json": "testdata"} {
+		b, err := os.ReadFile(filepath.Join(from, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return from + ":" + to + ":ro"
+		files[name] = b
 	}
 	name := fmt.Sprintf("s7commctl-interop-%d-%d", os.Getpid(), time.Now().UnixNano())
 	s := new(served)
-	cmd := exec.Command("docker", slices.Concat(confined, []string{"--name", name, "-v", mount("../e2e/testdata/drive", "/plc"), "-v", mount("testdata", "/scenario"), image,
-		"serve", "--project", "/plc/Drive.xml", "--manifest", "/plc/manifest.json", "--scenario", "/scenario/scenario.json", "--insecure-allow-any-client"})...)
+	cmd := exec.Command("docker", slices.Concat(confined, []string{"--name", name, "-v", shared(t, files) + ":/plc:ro", image,
+		"serve", "--project", "/plc/Drive.xml", "--manifest", "/plc/manifest.json", "--scenario", "/plc/scenario.json", "--insecure-allow-any-client"})...)
 	cmd.Stdout, cmd.Stderr = &s.stdout, &s.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -146,11 +163,7 @@ func runClient(t *testing.T, image, address string, steps []step) []seen {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "steps.json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := docker(t, slices.Concat(confined, []string{"-v", dir + ":/fixtures:ro", image,
+	out, err := docker(t, slices.Concat(confined, []string{"-v", shared(t, map[string][]byte{"steps.json": b}) + ":/fixtures:ro", image,
 		"client", "run-fixture", "--host", address, "--port", "1102", "--fixture", "/fixtures/steps.json"})...)
 	var doc struct {
 		Outcome, Error string
@@ -221,8 +234,15 @@ func TestClients(t *testing.T) {
 			}
 			output := server.stdout.String()
 			for _, fault := range []string{`"not now": refuse`, `"line cut": disconnect`} {
-				if n := len(regexp.MustCompile(" FaultHappened .* "+fault).FindAllString(output, -1)); n != 1 {
-					t.Errorf("%s happened %d times, want once:\n%s", fault, n, output)
+				happened := regexp.MustCompile(" FaultHappened (#[0-9]+) .* "+fault).FindAllStringSubmatch(output, -1)
+				if len(happened) != 1 {
+					t.Errorf("%s happened %d times, want once:\n%s", fault, len(happened), output)
+					continue
+				}
+				// serve ended the connection, and the client did not give up in a silent one.
+				closed := " ConnectionClosed " + happened[0][1] + " .*: s7 server: disconnected by the application\n"
+				if regexp.MustCompile(closed).MatchString(output) != strings.Contains(fault, "disconnect") {
+					t.Errorf("%s, and the end of connection %s:\n%s", fault, happened[0][1], output)
 				}
 			}
 		})

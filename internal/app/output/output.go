@@ -242,8 +242,8 @@ func FingerprintResultMap(view *FingerprintView) map[string]any {
 }
 
 // writeLikelyNote is under the table, since "No Protection" alone promises more than is known.
-const writeLikelyNote = `Write likely is concluded from the protection level of the CPU alone. Not looked at: whether
-PUT/GET access is permitted, whether a data block is optimized or write-protected. No write was tried.
+const writeLikelyNote = `Write likely is concluded from the protection level of the CPU, and is no when it refuses a read.
+Not looked at: whether PUT/GET access is permitted, whether a data block is optimized or write-protected. No write was tried.
 `
 
 func FormatFingerprint(view *FingerprintView, format string) string {
@@ -270,6 +270,8 @@ func FormatFingerprint(view *FingerprintView, format string) string {
 			protection, write = "unknown", "unknown"
 		case view.WriteLikelyAllowed:
 			write = "yes, by the protection level"
+		case view.Protection == model.ProtectionNone.String():
+			write = "no, since a read was refused"
 		}
 		writeRow(&sb, "Protection", protection)
 		writeRow(&sb, "Write likely", write)

@@ -344,3 +344,17 @@ func TestLoadScenario(t *testing.T) {
 		}
 	}
 }
+
+// endless is a file that does not end, and counts what is read of it.
+type endless struct{ read int }
+
+func (e *endless) Read(b []byte) (int, error) { e.read += len(b); return len(b), nil }
+func (*endless) Close() error                 { return nil }
+
+// A scenario that is too long is not read to its end.
+func TestScenarioTooLong(t *testing.T) {
+	f := new(endless)
+	if _, err := readScenario(f, "long.json"); !errors.Is(err, twin.ErrLimit) || !strings.HasPrefix(err.Error(), "long.json: ") || f.read > maxScenario+1 {
+		t.Errorf("%v after %d bytes", err, f.read)
+	}
+}

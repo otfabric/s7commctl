@@ -448,7 +448,7 @@ A PLC can refuse one of them and answer the others. What is known is printed, an
 s7commctl fingerprint --ip 192.168.1.10 --format json
 ```
 
-`Write likely` (`write_likely_allowed` in JSON) is concluded from the protection level of the CPU alone. It does not consider PUT/GET permission, optimized access or write-protected data blocks, and no write is tried ([docs/commands.md](docs/commands.md#s7commctl-fingerprint)).
+`Write likely` (`write_likely_allowed` in JSON) is concluded from the protection level of the CPU, and is no when the CPU refuses a read as not allowed. It does not consider PUT/GET permission, optimized access or write-protected data blocks, and no write is tried ([docs/commands.md](docs/commands.md#s7commctl-fingerprint)).
 
 ### 13. Record periodic reads
 

@@ -380,7 +380,7 @@ s7commctl fingerprint --ip 192.168.0.1 --rack 0 --slot 0
 s7commctl fingerprint --ip 192.168.0.1 --format json
 ```
 
-*Uses identify internally; output depends on device support.* `Write likely` is concluded from the protection level alone, and no write is tried.
+*Uses identify internally; output depends on device support.* `Write likely` is concluded from the protection level, and is no when the CPU refuses a read. No write is tried.
 
 ---
 

@@ -101,11 +101,39 @@ func printError(ctx context.Context, w io.Writer, err error) {
 }
 
 // errorText is the text of an error for a terminal. It can have the name of a file, or text
-// of a file or a device, with control characters in it. Its own line ends stay.
+// of a file or a device, with control characters and line ends in it. Only the line ends
+// between joined errors stay, and those of the commands that cobra suggests.
 func errorText(err error) string {
-	lines := strings.Split(err.Error(), "\n")
-	for i, l := range lines {
-		lines[i] = output.Printable(l)
+	var inner []error
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		inner = []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		inner = e.Unwrap()
 	}
-	return strings.Join(lines, "\n")
+	rest := err.Error()
+	var text strings.Builder
+	for i, e := range inner {
+		if e == nil {
+			continue
+		}
+		before, after, ok := strings.Cut(rest, e.Error())
+		if !ok {
+			continue // it is not in the text
+		}
+		if i == 0 || before != "\n" { // which is between joined ones
+			before = output.Printable(before)
+		}
+		text.WriteString(before + errorText(e))
+		rest = after
+	}
+	rest, suggested, _ := strings.Cut(rest, suggestions)
+	text.WriteString(output.Printable(rest))
+	if suggested != "" {
+		text.WriteString(suggestions + suggested)
+	}
+	return text.String()
 }
+
+// suggestions is what cobra has between an unknown command and those that are like it.
+const suggestions = "\n\nDid you mean this?\n"

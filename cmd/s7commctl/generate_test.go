@@ -4,6 +4,8 @@ package s7commctl
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -317,11 +319,32 @@ func TestGenerateStdoutFails(t *testing.T) {
 }
 
 func TestErrorText(t *testing.T) {
-	got := errorText(errors.New("a\x1b[31m\u009bb\nc ä"))
+	got := errorText(errors.Join(errors.New("a\x1b[31m\u009bb"), errors.New("c ä")))
 	if got != `a\x1b[31m\xc2\x9bb`+"\nc ä" {
 		t.Errorf("%q", got)
 	}
+
+	// A line end that is no separator cannot begin a line of its own, wherever it comes from.
+	path := "no such\nError: x"
+	_, missing := os.Stat(path)
+	both := fmt.Errorf("files: %w: %w", errors.Join(fmt.Errorf("%s: %w", path, io.EOF), io.ErrClosedPipe), missing)
+	want := `files: no such\x0aError: x: EOF` + "\n" + `io: read/write on closed pipe: ` + strings.ReplaceAll(missing.Error(), "\n", `\x0a`)
+	if got := errorText(exitInput(both)); got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := errorText(&strange{"a\nb"}); got != `a\x0ab` { // with an inner error that it does not name
+		t.Errorf("%q", got)
+	}
+	r := runCLI(t, "serv")
+	if got := errorText(r.err); got != r.err.Error() || !strings.Contains(got, "\n\nDid you mean this?\n\tserve\n") {
+		t.Errorf("%q", got)
+	}
 }
+
+type strange struct{ text string }
+
+func (e *strange) Error() string   { return e.text }
+func (e *strange) Unwrap() []error { return []error{nil, io.EOF} }
 
 func TestGenerateMarker(t *testing.T) {
 	r := runCLI(t, "generate", "marker", driveExport, "--manifest", driveManifest, "--block", "drive").ok(t)
@@ -338,6 +361,19 @@ func TestGenerateMarker(t *testing.T) {
 	for i, v := range values {
 		if !strings.Contains(r.stdout, v.(string)) || !strings.Contains(export, v.(string)) {
 			t.Errorf("value %d, %v, is not in the text and in the export", i, v)
+		}
+	}
+
+	// Who reads only the help has to know that a download can keep the old marker.
+	help := strings.Join(strings.Fields(runCLI(t, "generate", "marker", "--help").ok(t).stdout), " ")
+	for _, want := range []string{
+		"A download can keep the old values in the controller, and then an older program that can write still writes.",
+		"Stop such programs before the download.",
+		`compare these values with what "read --type dword" gives for the last 20 bytes`,
+		"start programs that can write only when all five are equal",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help does not say %q:\n%s", want, help)
 		}
 	}
 

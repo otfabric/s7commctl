@@ -336,11 +336,10 @@ func TestServeStdoutBlocked(t *testing.T) {
 	}
 	address := listening(t, r)
 	fill(t, w)
-	conn, err := net.Dial("tcp", address) // which makes a line
-	if err != nil {
-		t.Error(err)
-	} else {
-		_ = conn.Close()
+	// An answer says that serve has the connection, and so a line for stdout.
+	ip, port, _ := strings.Cut(address, ":")
+	if output, code := run(t, "read", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "10", "--size", "4"); code != 0 || !strings.Contains(output, "success") {
+		t.Errorf("read: exit %d\n%s", code, output)
 	}
 	if err := askToEnd(cmd); err != nil {
 		t.Fatal(err)

@@ -854,23 +854,52 @@ func TestFingerprint_Formats(t *testing.T) {
 }
 
 func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
-	p := newFakePLC(t)
-	p.read = func(byte, int, int, int) fakeReply { return fakeReply{ret: 0x05} }
-	p.szl = func(id, index uint16) fakeReply {
-		switch id {
-		case wire.SZLBlockList:
-			return fakeReply{ret: 0x05}
-		case wire.SZLProtectionInfo:
-			return fakeReply{data: protectionSZL(1)} // Siemens level 1: no protection
-		}
-		return defaultSZL(id, index)
+	// A write is not likely when the CPU refuses a read as not allowed. That the address is not
+	// there, or that no answer came, says nothing about it.
+	for name, c := range map[string]struct {
+		read  fakeReply
+		write bool
+	}{
+		"not allowed":             {fakeReply{ret: wire.RetCodeAccessFault}, false},
+		"no PUT/GET":              {fakeReply{class: 0x81, code: 0x04}, false},
+		"the same of an S7-300":   {fakeReply{class: 0x83, code: 0x04}, false},
+		"an access error":         {fakeReply{class: 0x87, code: 0x02}, false},
+		"another error":           {fakeReply{class: 0x83, code: 0x01}, true},
+		"an error of no class":    {fakeReply{class: 0x82, code: 0x04}, true},
+		"an invalid address":      {fakeReply{ret: 0x05}, true},
+		"no such area":            {fakeReply{ret: 0x0A}, true},
+		"the connection is ended": {fakeReply{hangUp: true}, true},
+		"no answer in time":       {fakeReply{silent: true}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFakePLC(t)
+			p.read = func(byte, int, int, int) fakeReply { return c.read }
+			p.szl = func(id, index uint16) fakeReply {
+				switch id {
+				case wire.SZLBlockList:
+					return fakeReply{ret: 0x05}
+				case wire.SZLProtectionInfo:
+					return fakeReply{data: protectionSZL(1)} // Siemens level 1: no protection
+				}
+				return defaultSZL(id, index)
+			}
+			args := []string{"fingerprint"}
+			if c.read.silent {
+				args = append(args, "--request-timeout", "300")
+			}
+			m := runCLI(t, p.args(append(args, "--format", "json")...)...).ok(t).jsonOut(t)
+			wantField(t, m, false, "result", "supports_read")
+			wantField(t, m, "No Protection", "result", "protection")
+			wantField(t, m, c.write, "result", "write_likely_allowed")
+			likely := "no, since a read was refused"
+			if c.write {
+				likely = "yes, by the protection level"
+			} else {
+				wantField(t, m, false, "result", "upload_probe_ok")
+			}
+			runCLI(t, p.args(args...)...).ok(t).has(t, "│ Write likely    │ "+likely+" ", "PUT/GET", "No write was tried")
+		})
 	}
-	m := runCLI(t, p.args("fingerprint", "--format", "json")...).ok(t).jsonOut(t)
-	wantField(t, m, false, "result", "supports_read")
-	wantField(t, m, false, "result", "upload_probe_ok")
-	wantField(t, m, true, "result", "write_likely_allowed")
-	// The table says what the value is concluded from. Here not even a read is answered.
-	runCLI(t, p.args("fingerprint")...).ok(t).has(t, "│ Write likely    │ yes, by the protection level", "PUT/GET", "No write was tried")
 }
 
 // TestProtectionUnknown: when the protection level cannot be read, fingerprint

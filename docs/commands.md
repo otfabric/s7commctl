@@ -166,12 +166,12 @@ Discover S7 devices on a network
 
 Fingerprint an S7 device
 
-**`Write likely`,** and `write_likely_allowed` in JSON, is concluded from one thing: the protection level that the CPU tells (SZL `0x0232`) is "No Protection". It leaves out:
+**`Write likely`,** and `write_likely_allowed` in JSON, is concluded from the protection level that the CPU tells (SZL `0x0232`): yes for "No Protection". It is no all the same when the CPU answers one read, of MB0, with the error that this is not allowed. A read that fails for another reason, such as an area that is not there or no answer in time, changes nothing. It leaves out:
 
-- whether PUT/GET access is permitted, which S7-1200 and S7-1500 need for classic S7comm. It can be yes while the CPU refuses every read, which is `supports_read` false;
+- whether PUT/GET access is permitted, which S7-1200 and S7-1500 need for classic S7comm. A CPU that answers the read can still refuse a write;
 - whether the data block that you want to write is optimized, write-protected or there at all.
 
-No write is tried. A yes is no permission and no promise, and only a level 2 or 3 is a reason to expect a refusal.
+No write is tried. A yes is no permission and no promise.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -566,14 +566,14 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 - `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. Without a scenario nothing changes by itself.
 - **The time zero** of a scenario is when the simulated controller is made, directly before it listens, and again each simulated restart. That is near to the line `Listening` and not exactly then: a test must not need an exact start.
 - **Generated code that writes** compares the length of the data block first, which only a simulated S7-300 tells. With the other families, and without a manifest, such a write is refused and nothing is sent. Other writes work.
-- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds.
+- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds. An empty one is an error: it comes from a variable that is not set.
 - **On an address that is not a loopback address** it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. It takes single IPv4 and IPv6 addresses and no networks. A link-local address needs the network interface of this machine with it, such as `fe80::1%eth0`. Classic S7comm has no authentication, and an IP address is only what the network says.
 - **Who gets in can write.** The simulated controller refuses a write only to a data block that is write-protected as a whole. What the project says of single members, such as `ReadOnly` or `ExternalWritable`, is checked by generated code before it writes, and another client can write there. All this changes the memory of this command and no PLC, so there is no `--dangerous`.
-- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
-- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes while it still reads the project ends it after that, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped: at most 1024 lines and 8 MiB wait. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
+- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes before it listens, such as while it looks up a name or reads the project, ends it at once with 0, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
 - **On Windows** there are no signals between programs, so `taskkill` without `/F` ends it only when it has a window of its own ([what ends it there](#the-end-of-serve-on-windows)).
 - It ends by itself with 10 when stdout takes nothing any more, also when its reader goes away, or when the scenario cannot go on.
-- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
+- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, 4 when nothing does, and 2 for an address or port that cannot be. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
 - A flag that would do nothing is an error (exit 2): an empty one, `--timeout` without `--check`, and others with it.
 - A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted, and it happens: a client that asks for that area gets the fault, in place of the code `0x0A` for an area that is not there, and it counts for `after` and `times`.
 

@@ -54,11 +54,16 @@ read_drive() {
 	"$s7commctl" read --ip "${address%:*}" --port "${address##*:}" --area DB --db 20 --offset 10 --size 4
 }
 
+# A name by which a shell is known, in a list of files.
+shells='(^|/)(ba|da|a|k|z|c|tc|fi)?sh$|(^|/)(busybox|toybox)'
+
 is "the architecture" "$(docker image inspect -f '{{.Architecture}}' "$image")" "$(docker version -f '{{.Server.Arch}}')"
 is "the user" "$(docker image inspect -f '{{.Config.User}}' "$image")" 65532:65532
 is "the address" "$(docker image inspect -f '{{json .Config.Env}}' "$image" | grep -c S7COMMCTL_SERVE_LISTEN=0.0.0.0:1102)" 1
 run "$image" version
-if run --entrypoint /bin/sh "$image" -c true 2>/dev/null; then fail "it has a shell"; fi
+for shell in /bin/sh /busybox/sh; do
+	if run --entrypoint "$shell" "$image" -c true 2>/dev/null; then fail "it has $shell"; fi
+done
 
 code=0
 run -v "$dir/plc:/plc:ro" "$image" serve --project /plc/Drive.xml 2>"$dir/refused" || code=$?
@@ -68,8 +73,12 @@ grep -q -- '--allow-client' "$dir/refused" || fail "$(cat "$dir/refused")"
 # A client through a published port has the address that Docker gives it. The output names it,
 # and with it the client gets in.
 serve 0.0.0.0:1102 --allow-client 192.0.2.1 --format jsonl
-docker cp -q "$name:/licenses/." "$dir/"
-for f in LICENSE THIRD_PARTY_NOTICES.md; do cmp "$dir/$f" "$root/$f" || fail "another $f"; done
+docker export "$name" | tar -tf - >"$dir/files"
+grep -qx s7commctl "$dir/files" || fail "no list of its files"
+if grep -E "$shells" "$dir/files" >&2; then fail "it has a shell"; fi
+licenses=$(mktemp -d "$dir/licenses.XXXXXX") # with nothing of an earlier image in it
+docker cp -q "$name:/licenses/." "$licenses/"
+for f in LICENSE THIRD_PARTY_NOTICES.md; do cmp "$licenses/$f" "$root/$f" || fail "another $f"; done
 if read_drive >/dev/null 2>&1; then fail "a client that is not named got in"; fi
 client=
 for _ in $(seq 50); do # the output comes through Docker
