@@ -191,7 +191,8 @@ func serve(ctx context.Context, c serveConfig, asJSON bool, stdout, stderr io.Wr
 		return ExitUsage(err)
 	}
 	// The address is resolved once, so that the one that is looked at is the one that is used.
-	address, err := unlessEnded(ctx, func() (*net.TCPAddr, error) { return net.ResolveTCPAddr("tcp", c.Listen) }, nil)
+	lookup := lookupTCP
+	address, err := unlessEnded(ctx, func() (*net.TCPAddr, error) { return lookup("tcp", c.Listen) }, nil)
 	if errors.Is(err, errEnded) {
 		return nil
 	}
@@ -247,8 +248,10 @@ func unlessEnded[T any](ctx context.Context, f func() (T, error), late func(T)) 
 	}
 }
 
-// What a test makes slow.
+// What a test makes slow. They are read before a goroutine is started: one that is left over
+// from an interrupted start must not read them while the next test sets them.
 var (
+	lookupTCP  = net.ResolveTCPAddr
 	loadServed = readServed
 	newTwin    = twin.New
 )
@@ -258,7 +261,8 @@ var (
 func serveAt(ctx context.Context, c serveConfig, address *net.TCPAddr, admit clientCheck, log *serveLog, stdout io.Writer, notes *serveNotes) (served bool, err error) {
 	ctx, log.cancel = context.WithCancelCause(ctx)
 	defer log.cancel(nil)
-	p, err := unlessEnded(ctx, func() (*servedProject, error) { return loadServed(c) }, nil)
+	load, newOne := loadServed, newTwin
+	p, err := unlessEnded(ctx, func() (*servedProject, error) { return load(c) }, nil)
 	if errors.Is(err, errEnded) {
 		return false, whyEnded(ctx)
 	}
@@ -267,7 +271,7 @@ func serveAt(ctx context.Context, c serveConfig, address *net.TCPAddr, admit cli
 	}
 	// The clock of the scenario stands until openAndStart, however long this takes.
 	t, err := unlessEnded(ctx, func() (*twin.Twin, error) {
-		return newTwin(p.project, p.manifest, twin.Options{Server: serverConfig(admit, log), Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, WaitForStart: true, Events: log.twin})
+		return newOne(p.project, p.manifest, twin.Options{Server: serverConfig(admit, log), Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, WaitForStart: true, Events: log.twin})
 	}, func(t *twin.Twin) { _ = endTwin(t) })
 	if errors.Is(err, errEnded) {
 		return false, whyEnded(ctx)

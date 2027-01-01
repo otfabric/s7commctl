@@ -173,6 +173,9 @@ func (p *pcapReader) next() ([]byte, error) {
 		}
 		pkt := p.buf[:n]
 		if _, err := io.ReadFull(p.r, pkt); err != nil {
+			if errors.Is(err, io.EOF) { // none of it is there: io.EOF would be the end of a whole capture
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, fmt.Errorf("read pcap packet payload: %w", err)
 		}
 		return pkt, nil

@@ -398,6 +398,7 @@ func TestReadPCAPPackets_Malformed(t *testing.T) {
 		{"short header", valid[:10], "read pcap global header"},
 		{"linktype", notEthernet, "unsupported pcap linktype 113"},
 		{"truncated payload", append(buildPCAP(nil), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 1), "read pcap packet payload"},
+		{"no payload", append(buildPCAP(nil), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0), "read pcap packet payload"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := readPCAPPackets(bytes.NewReader(tc.blob)); err == nil || !strings.Contains(err.Error(), tc.want) {

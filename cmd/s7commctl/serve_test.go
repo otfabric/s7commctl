@@ -589,8 +589,8 @@ func TestServeErrorsAreLate(t *testing.T) {
 
 // A signal ends the start at once, whatever that waits for, and nothing listens afterwards.
 func TestServeInterruptedStart(t *testing.T) {
-	lookup, load, newOne := net.DefaultResolver, loadServed, newTwin
-	restore := func() { net.DefaultResolver, loadServed, newTwin = lookup, load, newOne }
+	lookup, load, newOne := lookupTCP, loadServed, newTwin
+	restore := func() { lookupTCP, loadServed, newTwin = lookup, load, newOne }
 	t.Cleanup(restore)
 	for _, slow := range []string{"name", "project", "twin"} {
 		t.Run(slow, func(t *testing.T) {
@@ -605,10 +605,7 @@ func TestServeInterruptedStart(t *testing.T) {
 			switch slow {
 			case "name":
 				c.Listen = "plc.invalid:0"
-				net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
-					wait()
-					return nil, io.EOF
-				}}
+				lookupTCP = func(string, string) (*net.TCPAddr, error) { wait(); return nil, io.EOF }
 			case "project":
 				loadServed = func(c serveConfig) (*servedProject, error) { wait(); return load(c) }
 			case "twin":
