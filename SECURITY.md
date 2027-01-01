@@ -38,11 +38,11 @@ Include a clear description, steps to reproduce, and the impact. We will acknowl
 
 The defaults accept local clients only. None of them authenticates or encrypts. Of `sniff` and `replay`, the first client that connects is the client, and a later client is not served. `--listen :PORT` (or `S7COMMCTL_SNIFF_LISTEN`, `S7COMMCTL_REPLAY_LISTEN`) listens on every interface, so that any host that can reach the port can be that client; use it only on a network you control, with a host firewall that admits the intended peer. Before v0.10.0 the defaults were `:15102` and `:1102`, every interface.
 
-`serve` refuses to start on an address that is not a loopback address, unless `--allow-client` names the IP address of each client or `--insecure-allow-any-client` is given. Classic S7comm has no authentication, and an IP address is what the network says: the list keeps out mistakes, not attackers. Another client that reaches the port gets its TCP connection, which ends before any request is served. Every program on the machine, of every user, reaches the default address.
+`serve` refuses to start on an address that is not a loopback address, unless `--allow-client` names the IP address of each client or `--insecure-allow-any-client` is given. IPv4 and IPv6 are the same in this; `0.0.0.0` is IPv4 only, `[::]` is both. Classic S7comm has no authentication, and an IP address is what the network says: the list keeps out mistakes, not attackers. Another client that reaches the port gets its TCP connection, which ends before any request is served. Every program on the machine, of every user, reaches the default address.
 
 - **What a client can do:** read and write the simulated memory. `serve` connects to no PLC and passes nothing on, so it has no `--dangerous`.
 - **What it tells:** the values, and with them the numbers and lengths of the data blocks of your project. The export itself and the names in it do not go over the network. They are in the output: look at who can read a CI log.
-- It has no passwords and no protection levels, and shows none. Write protection of a data block is part of the simulation and keeps nobody out.
+- It has no passwords and no protection levels, and shows none. Write protection of a whole data block is part of the simulation. Restrictions of single members are checked by generated code only, and another client can write there.
 
 ## Limits
 
@@ -54,8 +54,8 @@ The defaults accept local clients only. None of them authenticates or encrypts. 
 | The files of a project (`project`, `generate`, `serve`) | 64 MiB and 10,000 files together, regular files only; the reader's own limits on names, depth, arrays and parts are those of go-s7comm's package `project` | Refused with exit 3 |
 | A scenario (`serve`) | 1 MiB, and the limits of go-s7comm's package `twin` on values, signals and faults | Refused with exit 3 |
 | A simulated controller (`serve`) | 10,000 data blocks with 16 MiB together, 1 MiB for the other areas, 32 connections | Refused with exit 3; a further connection is refused |
-| Lines of `serve` that wait for stdout | 1024 | Dropped, and counted on stderr at the end |
-| The end of `serve` | 9 s | Exit 10, with what did not end |
+| Lines of `serve` that wait for stdout | 1024 | Dropped. Each missing line is counted on stderr at the end, with the reason |
+| The end of `serve`, with the writes to stdout and stderr | 9 s | It ends all the same: with 0 when only stderr takes nothing, else with 10 |
 | Waiting for the next frame | `sniff` 120 s, `replay` 300 s | The command ends with exit 5 (timeout) |
 | Waiting for the PLC's answer to one request | `--request-timeout` (`0`: no limit; negative: refused with exit 2), since v0.12.0; when it is not set, `--timeout`, default 5000 ms (`0` or negative: no limit), since v0.11.0. With `--source-addr` or `--proxy`, no limit means `--timeout` (`0` or negative: 5 s) plus 100 ms, since v0.14.0 | The command ends with exit 5 (timeout) and the connection is closed; a read reports status `timeout` |
 | A `write --type string` or `wstring` value | 254 octets or 16382 characters, and the declared maximum (byte 0 or the first word, read before the write) | Refused with exit 2; nothing is written |

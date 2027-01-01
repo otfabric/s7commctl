@@ -527,7 +527,7 @@ speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a floa
 
 ### 19. A simulated controller, to test a client without a PLC
 
-`serve` makes a simulated controller from the same exports. It has their data blocks with standard access, start values and tag areas, and any client of classic S7comm can connect to it: your program, an HMI, python-snap7, or `s7commctl read`.
+`serve` makes a simulated controller from the same exports. It has their data blocks with standard access, start values and tag areas, and clients of classic S7comm can connect to it. Two were tried: go-s7comm, which `s7commctl read` and generated code use, in the end-to-end tests of this repository; and python-snap7, by hand, which read changing values and wrote one.
 
 **It is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. A client that works with it fits the export. That is no evidence that it works with a real controller.
 
@@ -575,14 +575,15 @@ In another terminal:
 s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 --type real
 ```
 
-- **What is not there** is a line on stderr with the reason: a data block with optimized access or without a number, and a tag without a usable address. When nothing is left, `serve` does not start.
+- **What is not there** is a line on stderr with the reason: a data block with optimized access or without a number, and a tag without a usable address. The first line of the output says how many of the data blocks are there. When nothing is left, `serve` does not start.
 - **A start value that is not understood stops it,** with a list of all of them (exit 3). `--zero-unknown` goes on with zeros and prints which.
-- **Values** change when a client writes them and as the scenario says. Without one, nothing changes by itself. The forms of a signal and the kinds of faults are in go-s7comm's guide [Test without a PLC](https://github.com/otfabric/go-s7comm/blob/main/docs/guides/test-without-a-plc.md).
+- **Values** change when a client writes them and as the scenario says. Without one, nothing changes by itself. Its time zero is when the simulated controller is made, directly before it listens; that is near to the first line of the output and not exactly then. The forms of a signal and the kinds of faults are in go-s7comm's guide [Test without a PLC](https://github.com/otfabric/go-s7comm/blob/main/docs/guides/test-without-a-plc.md).
 - **The output** has connections, what was refused, and what the scenario did. A write that was done is not in it.
 - **Who may connect.** It listens on `127.0.0.1:1102`. On another address it starts only with `--allow-client` for each client, or with `--insecure-allow-any-client`. Classic S7comm has no authentication, and an IP address is only what the network says: this keeps out mistakes and no attacker.
-- **Writes need no `--dangerous` here.** That flag protects a controller, and `serve` connects to none: a write of a client changes the memory of this command. A data block that is `READ_ONLY` in the project refuses it. A write that works here is no evidence that a real controller accepts it, or that it is safe.
+- **Writes need no `--dangerous` here.** That flag protects a controller, and `serve` connects to none: a write of a client changes the memory of this command. A data block that is write-protected as a whole, such as `READ_ONLY`, refuses it; what the project says of single members holds only for generated code. A write that works here is no evidence that a real controller accepts it, or that it is safe.
 - **Generated code that writes** compares the length of the data block first. Only S7-300 CPUs are recorded telling it, so only the simulated S7-300 does. With the other families such a write is refused, and nothing is sent.
-- **Ready?** `s7commctl serve --check` waits until it accepts connections, for a job or a health check. Ctrl-C or SIGTERM ends `serve` with exit 0, within 9 seconds also when something hangs.
+- **In a CI job** take the address from the first line of the `serve` that the job started: EXAMPLES.md has [a script](EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports). `s7commctl serve --check` only waits until something accepts a TCP connection, for example as a health check, and does not know who that is.
+- **The end.** Ctrl-C or SIGTERM ends `serve` with exit 0, within 9 seconds also when something hangs.
 - It has no passwords, no protection levels, no TLS and no S7commPlus.
 
 `serve` is experimental: its output and the format of a scenario can change in a minor release.
@@ -688,7 +689,7 @@ Commands that operate on a single target use a consistent envelope when `--forma
 - Some PLC families expose different SZL field layouts; identify/fingerprint values can vary by model/firmware.
 - Block upload behavior is dependent on PLC capabilities and protection levels.
 - Replay is a scaffold framework for deterministic test workflows and is not a full PLC simulator.
-- `serve` simulates the memory of a controller and no controller: no PLC program, no timing, and what is not recorded of a CPU family is refused. It was compared with no physical controller.
+- `serve` simulates the memory of a controller and no controller: no PLC program and no timing. Block lengths, block lists and the CPU state are there only for a CPU family that go-s7comm has a recording of. All else is the same for each family and is no evidence for a real one. It was compared with no physical controller.
 
 ## License
 

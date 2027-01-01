@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // Command watch uses the code that `s7commctl generate go` wrote with the controller that
-// `s7commctl serve` simulates from the same export, at the address that is its argument.
+// `s7commctl serve` simulates from the same export, at the address that is its last argument.
+// With -write before it, it only writes with that code.
 package main
 
 import (
@@ -24,12 +25,12 @@ import (
 func main() {
 	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
-	if err := run(ctx, os.Args[1]); err != nil {
+	if err := run(ctx, os.Args[len(os.Args)-1], os.Args[1] == "-write"); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, address string) error {
+func run(ctx context.Context, address string, write bool) error {
 	host, p, err := net.SplitHostPort(address)
 	if err != nil {
 		return err
@@ -43,6 +44,10 @@ func run(ctx context.Context, address string) error {
 		return err
 	}
 	defer func() { _ = c.Close() }()
+
+	if write {
+		return generatedWrite(ctx, c)
+	}
 
 	// The scenario sets both values at one moment, and one request reads both.
 	changes, last := 0, int32(-1)
@@ -78,5 +83,20 @@ func run(ctx context.Context, address string) error {
 	w := typed.NewWriter(c, func(context.Context, typed.Operation) error { return nil })
 	outcome, err := plc.DriveSetpointWritable.Write(ctx, w, 1)
 	fmt.Println("write of the generated code:", outcome, errors.Is(err, typed.ErrUnverified))
+	return nil
+}
+
+// generatedWrite changes a value with the generated code, and reads it back.
+func generatedWrite(ctx context.Context, c *client.Client) error {
+	w := typed.NewWriter(c, func(context.Context, typed.Operation) error { return nil })
+	outcome, err := plc.DriveSetpointWritable.Write(ctx, w, 1)
+	if err != nil {
+		return fmt.Errorf("%v: %w", outcome, err)
+	}
+	setpoint, err := plc.DriveSetpoint.Read(ctx, c)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("write of the generated code: %v, setpoint %g\n", outcome, setpoint)
 	return nil
 }

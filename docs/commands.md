@@ -543,25 +543,33 @@ Probe an area from start to end by step; consolidate adjacent readable probes in
 
 Simulate a controller from a TIA Portal project, for tests of clients
 
-It is made from the files that TIA Portal exports: it has the data blocks with standard access and a number, their start values, and the areas I, Q, M, T and C as far as the PLC tags reach. Any client of classic S7comm can connect. The README has [an example](../README.md#19-a-simulated-controller-to-test-a-client-without-a-plc).
+It is made from the files that TIA Portal exports: it has the data blocks with standard access and a number, their start values, and the areas I, Q, M, T and C as far as the PLC tags reach. Clients of classic S7comm can connect. The README has [an example](../README.md#19-a-simulated-controller-to-test-a-client-without-a-plc).
 
-**It is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. What it does is what go-s7comm's package `twin` has recorded of the CPU family in the manifest, and it refuses the rest. A client that works with it fits the export. That is no evidence about a real controller.
+**It is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. A client that works with it fits the export. That is no evidence about a real controller.
 
-- `--project` is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller. What the simulated controller does not have of them is a line on stderr, with the reason.
-- `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. The time begins when it starts, and again with each simulated restart. Without a scenario nothing changes by itself.
-- On an address that is not a loopback address, also one without a host such as `:1102`, it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. Classic S7comm has no authentication, and an IP address is only what the network says.
-- Who gets in can write, except where the project has write protection. That changes the memory of this command and no PLC, so there is no `--dangerous`.
-- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. When stdout is too slow, lines are dropped and counted on stderr at the end; clients never wait for it.
-- SIGINT and SIGTERM end it, within 9 seconds also when something hangs, and the exit code is 0. It ends by itself with 10 when stdout takes nothing any more, or when the scenario cannot go on.
-- `--check` uses only `--listen`, `--timeout` and `--format`. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. It does not see what that is.
+**The CPU family** in the manifest changes three things: whether it tells the lengths of its data blocks, whether it lists and counts them, and whether it tells its CPU state. It does so only for a family that go-s7comm has a recording of: for the first two S7-300, for the last S7-300 and S7-400. All else is the same for each family, also for S7-1500, of which nothing is recorded: reads, writes, and the code `0x03` for a write to a protected data block. It says nothing about a real CPU of that family.
+
+- `--project` is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller. What the simulated controller does not have of them is a line on stderr, with the reason, and the first line of stdout says how many of the data blocks are there.
+- `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. Without a scenario nothing changes by itself.
+- **The time zero** of a scenario is when the simulated controller is made, directly before it listens, and again each simulated restart. That is near to the line `Listening` and not exactly then: a test must not need an exact start.
+- **Generated code that writes** compares the length of the data block first, which only a simulated S7-300 tells. With the other families, and without a manifest, such a write is refused and nothing is sent. Other writes work.
+- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds.
+- **On an address that is not a loopback address** it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. It takes single IPv4 and IPv6 addresses and no networks. A link-local address needs the network interface of this machine with it, such as `fe80::1%eth0`. Classic S7comm has no authentication, and an IP address is only what the network says.
+- **Who gets in can write.** The simulated controller refuses a write only to a data block that is write-protected as a whole. What the project says of single members, such as `ReadOnly` or `ExternalWritable`, is checked by generated code before it writes, and another client can write there. All this changes the memory of this command and no PLC, so there is no `--dangerous`.
+- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
+- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs or nobody reads its output. One that comes while it still reads the project ends it after that, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- It ends by itself with 10 when stdout takes nothing any more, also when its reader goes away, or when the scenario cannot go on.
+- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
+- A flag that would do nothing is an error (exit 2): an empty one, `--timeout` without `--check`, and others with it.
+- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted and never happens.
 
 | Flag | Type | Meaning |
 |---|---|---|
 | `--allow-client` | stringArray | IP address of a client to let in, and no other one; repeatable |
-| `--check` | bool | Serve nothing: wait until s7commctl serve accepts connections at --listen, for at most --timeout |
+| `--check` | bool | Serve nothing: wait, for at most --timeout, until something accepts a TCP connection at --listen; what that is, is not checked |
 | `--format` | string | Output format: text, jsonl [env: S7COMMCTL_FORMAT] (default "text") |
 | `--insecure-allow-any-client` | bool | Let in every client that can reach the address |
-| `--listen` | string | TCP address to listen on; port 0 takes a free one, which the first line names [env: S7COMMCTL_SERVE_LISTEN] (default "127.0.0.1:1102") |
+| `--listen` | string | TCP address to listen on: 0.0.0.0 is every IPv4 address, [::] or no host every address; port 0 takes a free one, which the first line names [env: S7COMMCTL_SERVE_LISTEN] (default "127.0.0.1:1102") |
 | `--manifest` | string | Path to an s7-manifest/1 file: the CPU family, and the numbers and offsets of blocks as TIA Portal shows them |
 | `--project` | stringArray | File or directory that TIA Portal exported; repeatable (required) |
 | `--scenario` | string | Path to a JSON file: what the values do over time, and what goes wrong |

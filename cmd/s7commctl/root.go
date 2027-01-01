@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -29,6 +31,8 @@ var rootCmd = &cobra.Command{
 	// Do not print usage on runtime/execution failures (e.g. short-read, EOF, timeout).
 	// Usage is only appropriate for invalid flags or missing required args.
 	SilenceUsage: true,
+	// Execute prints the error, once and with errorText. Cobra would print it as it is.
+	SilenceErrors: true,
 }
 
 // versionJSON is the --json flag of version.
@@ -58,21 +62,42 @@ func init() {
 
 // Execute runs the CLI until it finishes or SIGINT or SIGTERM cancels it.
 func Execute() {
-	registerCompletions(rootCmd)
+	// First of all: a signal before this ends the process by itself.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	registerCompletions(rootCmd)
 	err := rootCmd.ExecuteContext(ctx)
+	if err != nil {
+		printError(ctx, os.Stderr, err)
+		os.Exit(exitCode(err))
+	}
 	stop()
-	if err == nil {
-		return
-	}
-	if ee, ok := errors.AsType[*ExitError](err); ok {
-		if ee.Err != nil {
-			fmt.Fprintln(os.Stderr, errorText(ee.Err))
+}
+
+// lateError is an error after which the process has to end soon, also when nobody takes its
+// message.
+type lateError struct{ error }
+
+func (e *lateError) Unwrap() error { return e.error }
+
+// printError prints err once. It waits until stderr takes it, but not for long after a
+// signal or for a [lateError].
+func printError(ctx context.Context, w io.Writer, err error) {
+	printed := make(chan struct{})
+	go func() {
+		defer close(printed)
+		_, _ = fmt.Fprintln(w, "Error:", errorText(err))
+	}()
+	if _, late := errors.AsType[*lateError](err); !late {
+		select {
+		case <-printed:
+			return
+		case <-ctx.Done():
 		}
-	} else {
-		fmt.Fprintln(os.Stderr, errorText(err))
 	}
-	os.Exit(exitCode(err))
+	select {
+	case <-printed:
+	case <-time.After(serveErrorEnd):
+	}
 }
 
 // errorText is the text of an error for a terminal. It can have the name of a file, or text

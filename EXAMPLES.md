@@ -659,7 +659,7 @@ s7commctl serve --project e2e/testdata/drive/Drive.xml --manifest e2e/testdata/d
 
 ```
 not in the simulated controller: Recipe: no offsets (optimized): optimized access: the controller arranges the members
-listening on 127.0.0.1:1102: a simulated controller with 1 data block(s). It is no PLC and not PLCSIM, and runs no PLC program
+listening on 127.0.0.1:1102: a simulated controller with 1 of the 2 data block(s) of the project. NOT ALL of the project is there, see stderr. It is no PLC and not PLCSIM, and runs no PLC program
 2027-01-01T12:19:45.963946Z FaultBegan at 3.833µs "not now": refuse
 2027-01-01T12:19:46.028569Z ConnectionOpened #2 127.0.0.1:57326
 2027-01-01T12:19:46.028921Z FaultHappened #2 at 65.315166ms "not now": refuse
@@ -672,13 +672,31 @@ The scenario counts `Drive.Hours` and `Drive.Setpoint` up, and refuses the first
 s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 20 --offset 6 --size 4 --type dint
 ```
 
-In a CI job: start it, wait until it is ready, run the tests, and end it. Its exit code is 0 then:
+In a CI job, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0:
 
 ```bash
-s7commctl serve --project ./export --manifest plant.json --scenario scenario.json --format jsonl > serve.jsonl &
-s7commctl serve --check --timeout 10000
-go test ./...
-kill %1 && wait %1
+: > serve.jsonl # without the address of an earlier run
+s7commctl serve --project ./export --manifest plant.json --scenario scenario.json --listen 127.0.0.1:0 --format jsonl >> serve.jsonl &
+pid=$!
+address=
+for _ in $(seq 100); do
+  address=$(head -n 1 serve.jsonl | jq -r 'select(.event == "Listening") | .address' 2> /dev/null) || address=
+  if [ -n "$address" ] || ! kill -0 "$pid" 2> /dev/null; then break; fi
+  sleep 0.1
+done
+if [ -z "$address" ]; then
+  echo "the simulated controller did not start" >&2
+  kill "$pid" 2> /dev/null
+  wait "$pid"
+  exit 1
+fi
+
+S7_ADDRESS=$address go test ./... # your tests, which connect to $S7_ADDRESS
+result=$?
+
+kill "$pid"
+wait "$pid" || result=1
+exit "$result"
 ```
 
 What the scenario did, from that output. A fault that never happened tests nothing:
