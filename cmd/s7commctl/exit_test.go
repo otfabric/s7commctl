@@ -264,7 +264,7 @@ func TestSecondSignalInCommands(t *testing.T) {
 		t.Error("serve: a second signal would cut off its end")
 	}
 
-	const unknown, written = "the outcome of the write is unknown: read the value back", "the value was written"
+	const unknown, written = "the outcome of the write is unknown; do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out", "the value was written"
 	now := func() string {
 		if text := signalMeanwhile.Load(); text != nil {
 			return *text

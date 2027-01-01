@@ -26,7 +26,11 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 - `nothing was written`: the error came before the request, such as an interrupt or a connection that could not be made.
 - Without one of these, nothing was written either: the PLC refused a value of one request (6), or the command was not accepted (2).
 
-After the first two, read the value back before you write again. A script that tries again after 4, 5 or 6 has to do so too, unless the error says otherwise.
+**After `outcome unknown`, do not repeat the write automatically.** Read the value back before you decide what to do. That shows what the value is now, not whether this write was carried out: the program in the PLC or another client can have changed it since, and it can have been the same before. What to do next is a decision of a person, or of a program that knows the process.
+
+After `a part of it can be written`, read the value back before you write again.
+
+The exit code alone does not tell these cases apart. A script that tries a `write` again after 4, 5 or 6 has to look at the error first, and may do so only after `nothing was written`.
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
 

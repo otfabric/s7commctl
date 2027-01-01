@@ -1,5 +1,31 @@
 # s7commctl Releases
 
+## v0.18.1
+
+**Date:** not released
+**Previous release:** v0.18.0
+
+`write` says more clearly what to do when it is not known whether the PLC carried it out. Built on go-s7comm v0.33.0 (was v0.32.0). No command, flag, JSON output or exit code changes. Nothing in this release was tested with a physical controller.
+
+### Changed
+
+- **After `outcome unknown`, the error of `write` says not to repeat it automatically,** and what reading the value back is good for: it shows what the value is now, not whether this write was carried out. The program in the PLC or another client can have changed it since, and it can have been the same before. Until now the error only said to read the value back. The same is said after a second Ctrl-C during a write, and in the help of `write`.
+- **An answer that cannot be used has the same text as one that did not come:** `outcome unknown: the write request was sent, and no answer says what became of it`. Before, there were two texts, which ended in `its answer was not read` and `its answer cannot be used`. Both still begin with `outcome unknown: the write request was sent, and`, except that there was no `and` in the first one. A script that compares the text should look for `outcome unknown` only.
+
+### Fixed
+
+- **[docs/exitcodes.md](docs/exitcodes.md) said that a script may write again after it has read the value back.** It must not do so by itself after `outcome unknown`. The exit code alone does not tell whether something was written, so a script has to look at the error before it tries a `write` again.
+
+### If you use go-s7comm in a program of your own
+
+go-s7comm v0.18.0 to v0.32.0 has a fault in `WriteMulti` and `ReadMulti`: the first can report a value as written that was not sent. **s7commctl does not call either, and no version of it is affected.** Nor is code from `generate go`. Programs that call them should go to go-s7comm v0.33.0, see its [release notes](https://github.com/otfabric/go-s7comm/blob/main/RELEASE.md#v0330). In generated code, v0.33.0 changes one case: after an answer with the undefined result `0x00`, the outcome is unknown, and that value is blocked until `Resolve`.
+
+### Tests
+
+- An answer to `write` with the undefined result code `0x00`, for each kind of value, is an unknown outcome.
+
+---
+
 ## v0.18.0
 
 **Date:** 2027-01-01

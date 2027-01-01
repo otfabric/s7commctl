@@ -87,16 +87,16 @@ func TestScan_MixedRepeatsAreInconclusive(t *testing.T) {
 // TestScan_ProbeReadsKeepTheTimeoutBound: scan read-ranges bounds each probe
 // read by --timeout, as before --request-timeout existed, and by
 // --request-timeout as well: the earlier of the two ends a probe read. The PLC
-// answers the probe after 1 s.
+// answers the probe after 5 s.
 func TestScan_ProbeReadsKeepTheTimeoutBound(t *testing.T) {
 	for _, flags := range [][]string{
-		{"--timeout", "200", "--request-timeout", "0"},
-		{"--timeout", "200", "--request-timeout", "3000"},
-		{"--timeout", "3000", "--request-timeout", "200"},
+		{"--timeout", "1000", "--request-timeout", "0"},
+		{"--timeout", "1000", "--request-timeout", "10000"},
+		{"--timeout", "10000", "--request-timeout", "200"},
 	} {
 		t.Run(strings.Join(flags, " "), func(t *testing.T) {
 			p := newFakePLC(t)
-			p.slowAnswer = time.Second
+			p.slowAnswer = 5 * time.Second
 			runCLI(t, append(p.args("scan", "read-ranges", "--end", "8", "--probe-size", "8"), flags...)...).ok(t).
 				has(t, "Failed spans:\n  [0..8) bytes 0-7  status=timeout")
 			if n := p.slowAnswersSent(); n != 0 {

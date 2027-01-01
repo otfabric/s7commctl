@@ -19,7 +19,10 @@ import (
 
 // An error of a value in several requests: the library has no word for what came before it.
 func TestFailedWriteText(t *testing.T) {
-	const unusable = "outcome unknown: the write request was sent, and its answer cannot be used; read the value back"
+	const (
+		advice   = "do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out"
+		unusable = "outcome unknown: the write request was sent, and its answer cannot be used; " + advice
+	)
 	for _, test := range []struct {
 		err  error
 		one  bool
@@ -27,7 +30,7 @@ func TestFailedWriteText(t *testing.T) {
 	}{
 		{context.Canceled, true, "write failed: context canceled; nothing was written"},
 		{context.Canceled, false, "write failed: context canceled; the value needs more than one request, and a part of it can be written: read it back"},
-		{fmt.Errorf("%w: %w", context.Canceled, client.ErrOutcomeUnknown), true, "write failed: context canceled: " + client.ErrOutcomeUnknown.Error() + "; read the value back"},
+		{fmt.Errorf("%w: %w", context.Canceled, client.ErrOutcomeUnknown), true, "write failed: context canceled: " + client.ErrOutcomeUnknown.Error() + "; " + advice},
 		{context.DeadlineExceeded, false, "write failed: context deadline exceeded; the value needs more than one request, and a part of it can be written: read it back"},
 		{client.ErrNotConnected, true, "write failed: not connected; nothing was written"},
 		{wire.ReturnCodeError(wire.RetCodeAccessFault), true, "write failed: access denied"},
@@ -94,6 +97,7 @@ func TestUnusableWriteAnswer(t *testing.T) {
 		"cut header":      func(b []byte) []byte { return b[:2] },
 		"wrong type":      func(b []byte) []byte { b[1] = byte(wire.ROSCTRUserdata); return b[:10] },
 		"no item code":    func(b []byte) []byte { b[9] = 0; return b[:len(b)-1] },
+		"item code 0":     func(b []byte) []byte { b[len(b)-1] = 0; return b },
 		"refused":         func(b []byte) []byte { b[10], b[11] = 0x81, 0x04; return b },
 	}
 	for name, test := range map[string]struct {
@@ -122,7 +126,7 @@ func TestUnusableWriteAnswer(t *testing.T) {
 				if len(p.recordedWrites()) == 0 {
 					t.Error("the PLC has no write")
 				}
-				unknown := strings.HasSuffix(r.err.Error(), "; outcome unknown: the write request was sent, and its answer cannot be used; read the value back")
+				unknown := strings.HasSuffix(r.err.Error(), ": "+client.ErrOutcomeUnknown.Error()+"; "+unknownAdvice)
 				if unknown != (answer != "refused") {
 					t.Error(r.err)
 				}

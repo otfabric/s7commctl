@@ -30,7 +30,12 @@ var writeConfig = config.DefaultWriteConfig()
 var writeCmd = &cobra.Command{
 	Use:   "write",
 	Short: "Write data to an S7 device",
-	RunE:  runWrite,
+	Long: `Write data to an S7 device. It needs --dangerous, and asks first unless --force is given.
+
+When it fails, the error says what is known of the value. After "outcome unknown", do not
+repeat the write automatically: the PLC may have carried it out. Read the value back before
+you decide what to do. That shows what it is now, not whether this write was carried out.`,
+	RunE: runWrite,
 }
 
 func init() {
@@ -91,7 +96,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 	// The library sends what does not fit in one request in parts.
 	oneRequest := plan.bit >= 0 || len(plan.data) <= (c.ConnectionInfo().PDUSize-wire.WriteVarRequestOverhead)&^1
-	signalMeanwhile.Store(new("the outcome of the write is unknown: read the value back"))
+	signalMeanwhile.Store(new("the outcome of the write is unknown; " + unknownAdvice))
 	if plan.bit >= 0 {
 		err = c.WriteBit(cmd.Context(), model.BitAddress{
 			Area:       area,
@@ -152,6 +157,11 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// unknownAdvice follows every message that the outcome of a write is not known. A value read back
+// is no proof: the program in the PLC or another client can have changed it, and it can have been
+// the same before.
+const unknownAdvice = "do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out"
+
 // failedWrite adds to the error of a write what the PLC has of the value. Only two kinds of error
 // say that a request changed nothing: one that came before it was sent, and a clear refusal.
 // After every other one it is not known, also when there was an answer that cannot be used. Of
@@ -161,9 +171,9 @@ func failedWrite(err error, oneRequest bool) error {
 	case exitCode(err) == codeUsage: // the library refuses the address before the first request
 		return err
 	case errors.Is(err, client.ErrOutcomeUnknown): // the library says so itself
-		return addToError(err, "read the value back")
+		return addToError(err, unknownAdvice)
 	case !refused(err) && !notSent(err):
-		return addToError(err, "outcome unknown: the write request was sent, and its answer cannot be used; read the value back")
+		return addToError(err, "outcome unknown: the write request was sent, and its answer cannot be used; "+unknownAdvice)
 	case !oneRequest:
 		return addToError(err, "the value needs more than one request, and a part of it can be written: read it back")
 	case refused(err):
