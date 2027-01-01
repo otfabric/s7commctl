@@ -24,7 +24,7 @@ var compareReadConfig = config.DefaultCompareReadConfig()
 
 var compareCmd = &cobra.Command{
 	Use:   "compare",
-	Short: "Compare reads or behavior across rack/slot candidates",
+	Short: "Compare reads across rack/slot candidates, or layout markers with a project",
 }
 
 var compareReadCmd = &cobra.Command{

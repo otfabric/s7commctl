@@ -85,9 +85,54 @@ Alias/shortcut for listing blocks. Use "list blocks" for the same behavior under
 
 ## `s7commctl compare`
 
-Compare reads or behavior across rack/slot candidates
+Compare reads across rack/slot candidates, or layout markers with a project
 
-Subcommands: `compare read`.
+Subcommands: `compare marker`, `compare read`.
+
+## `s7commctl compare marker`
+
+Compare the layout markers in a controller with those of a project
+
+`s7commctl compare marker PATH...`
+
+For the time after a download. [A download can keep the old marker](#s7commctl-generate-marker), and then an older program that can write still writes. This command reads the marker of each data block in the controller and compares it with the one of the project, the values that `generate marker` shows. It compares the length of the block too, as code of `generate go` does before each write. Take the export in XML and the manifest that the code was made from.
+
+| It says | That is | Exit code |
+|---|---|---|
+| `equal` | The length and the marker are those of the project | 0 when all are |
+| `mismatch` | The controller has told something else: another marker, a marker of another version, no marker, or another length. The project from before can still be there. Start no program that writes | 1 |
+| `insufficient evidence` | Something could not be read or was not told, so it is neither of the two | 1 when the controller answered that the block is not there, or did not tell its length; otherwise 4, 5 or 6 |
+
+- **It only reads,** so there is no `--dangerous`.
+- **When the marker is equal and only the length is not known,** the text says so, and JSON has `"marker": "equal"` and `"length": "unknown"`. This is no sign of an old project. Generated code refuses to write there as well. Only S7-300 CPUs are recorded telling the length, and what an S7-1200 or S7-1500 tells is not known.
+- **When something could not be read,** the exit code is that of the first failure, also when another data block is a mismatch: the comparison is not complete then. The output has each data block.
+- **With another project it says mismatch also when nothing is wrong:** a source file (`.db`) does not have all restrictions, and gives another marker than the XML.
+- Without `--block` it takes every data block whose last member is `LayoutMarker`. When the project has no marker for one of them, for example because its offsets are not verified, that is an error before it connects.
+- **What it does not show:** it is about the moment of the read. It does not replace the check that generated code makes before each write, and does not show that older programs are stopped, or which controller this is. It says nothing about safety.
+- `--quiet` prints nothing on stdout. The exit code and the line on stderr stay.
+
+What to do with the result: [After a download](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--auto-rack-slot` | bool | Auto-detect rack/slot [env: S7COMMCTL_AUTO_RACK_SLOT] |
+| `--block` | stringArray | Only this data block; repeatable (default: every one that ends with a LayoutMarker) |
+| `--brute-rack-slot` | bool | Brute rack 0-3 and slot 0-5 [env: S7COMMCTL_BRUTE_RACK_SLOT] |
+| `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
+| `--ip` | string | S7 device IP address [env: S7COMMCTL_IP] |
+| `--local-tsap` | string | Local TSAP (decimal or 0x hex) [env: S7COMMCTL_LOCAL_TSAP] |
+| `--manifest` | string | Path to an s7-manifest/1 file with the numbers and the offsets of the blocks, as TIA Portal shows them |
+| `--no-exposure-warning` | bool | Suppress public routable IP warning (e.g. authorized environments) [env: S7COMMCTL_NO_EXPOSURE_WARNING] |
+| `--port` | int | S7 port (default 102) [env: S7COMMCTL_PORT] (default 102) |
+| `--proxy` | string | Connect through a SOCKS5 proxy: socks5://host:port (socks5h:// resolves names at the proxy) [env: S7COMMCTL_PROXY] |
+| `--quiet` | bool | Minimal output [env: S7COMMCTL_QUIET] |
+| `--rack` | int | PLC rack number [env: S7COMMCTL_RACK] |
+| `--rate-limit-ms` | int | Minimum delay between protocol operations in ms [env: S7COMMCTL_RATE_LIMIT_MS] |
+| `--remote-tsap` | string | Remote TSAP (decimal or 0x hex) [env: S7COMMCTL_REMOTE_TSAP] |
+| `--request-timeout` | int | Timeout in milliseconds for each request after connecting (not set: --timeout; 0: no bound per request, with --source-addr or --proxy --timeout plus 100 ms) [env: S7COMMCTL_REQUEST_TIMEOUT] |
+| `--slot` | int | PLC slot number [env: S7COMMCTL_SLOT] (default 1) |
+| `--source-addr` | string | Local IP address to connect from (multi-homed hosts) [env: S7COMMCTL_SOURCE_ADDR] |
+| `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
 
 ## `s7commctl compare read`
 
@@ -229,9 +274,9 @@ Show the start values of the layout marker of a data block
 
 `s7commctl generate marker PATH...`
 
-The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them, and does not look into a controller.
+The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them, and does not look into a controller: `compare marker` does.
 
-**A download can keep the old marker in the controller,** and then an older program that can write still finds the marker that it was made with, and writes. So stop such programs before the download. After it, compare these values with what `read --area DB --type dword` gives for the last 20 bytes of the block, and start programs that can write only when all five are equal: [the steps](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
+**A download can keep the old marker in the controller,** and then an older program that can write still finds the marker that it was made with, and writes. So stop such programs before the download. After it, run [`compare marker`](#s7commctl-compare-marker), and start programs that can write only when it says `equal`: [the steps](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
 
 Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
 
@@ -564,7 +609,7 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 
 - `--project` is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller. What the simulated controller does not have of them is a line on stderr, with the reason, and the first line of stdout says how many of the data blocks are there.
 - `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. Without a scenario nothing changes by itself.
-- **The time zero** of a scenario is when the simulated controller is made, directly before it listens, and again each simulated restart. That is near to the line `Listening` and not exactly then: a test must not need an exact start.
+- **The time zero** of a scenario is after the port is open and before the line `Listening` is written, and again each simulated restart: [what a test can rely on](#the-time-zero-of-a-scenario).
 - **Generated code that writes** compares the length of the data block first, which only a simulated S7-300 tells. With the other families, and without a manifest, such a write is refused and nothing is sent. Other writes work.
 - **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds. An empty one is an error: it comes from a variable that is not set.
 - **On an address that is not a loopback address** it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. It takes single IPv4 and IPv6 addresses and no networks. A link-local address needs the network interface of this machine with it, such as `fe80::1%eth0`. Classic S7comm has no authentication, and an IP address is only what the network says.
@@ -589,6 +634,15 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 | `--scenario` | string | Path to a JSON file: what the values do over time, and what goes wrong |
 | `--timeout` | int | How long --check waits, in milliseconds [env: S7COMMCTL_TIMEOUT] (default 5000) |
 | `--zero-unknown` | bool | Take zero for each start value that is not understood, and print it |
+
+### The time zero of a scenario
+
+`serve` makes the simulated controller, opens the port, starts the clock of the scenario, and then writes the line `Listening`. So:
+
+- **Nothing of the scenario happens before the port is open.** A client that is early, because it tries again and again, can connect before the time zero, and gets its first answer after it.
+- **A client that connects when it has read the line `Listening`** has missed only what the scenario did between the time zero and its first request. How long that is depends on the client and the machine. `serve` does not wait for a client.
+- **The reference for a test is the `timestamp` of `Listening`.** The time zero is never after it, by the clock of the machine. So 5 seconds after it the scenario is at 5 seconds or later, until a simulated restart. The event `ClockStarted` says that the clock runs, and its `timestamp` is when the event was printed: do not count from that one.
+- **What a client must not miss should not depend on time.** A fault with `"times": 1` and no `until` waits for the request that it is for, however late the client is. One that is there only from `0s` to `10ms` can be over before a client has connected.
 
 ### The end of serve on Windows
 

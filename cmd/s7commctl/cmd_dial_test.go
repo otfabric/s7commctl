@@ -81,6 +81,7 @@ func TestDialFlags_InvalidIsUsage(t *testing.T) {
 		{"read", "--ip", "127.0.0.1", "--area", "DB", "--db", "1", "--size", "1"},
 		{"probe", "rackslot", "--ip", "127.0.0.1"},
 		{"compare", "read", "--ip", "127.0.0.1", "--candidates", "0/1", "--area", "DB", "--size", "1"},
+		{"compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1"},
 		{"profile", "--ip", "127.0.0.1"},
 		{"discover", "--cidr", "192.0.2.0/30"},
 	}

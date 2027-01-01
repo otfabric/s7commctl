@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -664,52 +665,80 @@ func TestServeCheckBlockedStdout(t *testing.T) {
 	}
 }
 
-// Nothing that takes time is between the time zero of the scenario and the listener. An event
-// has its time since then, so its timestamp tells when that was. A slow machine can be late once,
-// but something in between is there each time: so one short time of many is enough.
+// starter is a simulated controller whose clock starts when somebody can connect.
+type starter func() error
+
+func (s starter) Start() error { return s() }
+
+// The clock of a scenario starts when the port is open, and the first line is not before it.
+// Nothing here depends on how long something takes.
 func TestServeTimeZero(t *testing.T) {
-	const most = 100 * time.Millisecond
+	address, err := net.ResolveTCPAddr("tcp", net.JoinHostPort("127.0.0.1", closedPort(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zero time.Time
+	ln, began, err := openAndStart(starter(func() error {
+		c, err := net.Dial("tcp", address.String())
+		if err != nil {
+			return fmt.Errorf("the clock starts before the port is open: %w", err)
+		}
+		zero = time.Now()
+		return c.Close()
+	}), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	if at, err := time.Parse(time.RFC3339Nano, began); err != nil || at.Before(zero.Round(0)) {
+		t.Errorf("%v: the line has %v, and the time zero is %v", err, at, zero)
+	}
+
+	_, _, err = openAndStart(starter(func() error { return twin.ErrClosed }), address)
+	if exitCode(err) != 10 || !errors.Is(err, twin.ErrClosed) {
+		t.Error(err)
+	}
+	if ln, err = net.ListenTCP("tcp", address); err != nil {
+		t.Fatalf("the port is still open after a start that failed: %v", err)
+	}
+	_ = ln.Close()
+}
+
+// The start of the clock is the first thing that the output has of the scenario, and comes
+// after the first line.
+func TestServeClockStarted(t *testing.T) {
 	c := tank(t, tankBlock)
-	var faults []string
-	for i := range 20 { // the event that is told first after it happened counts
-		faults = append(faults, fmt.Sprintf(`{"name":"f%d","kind":"refuse","code":"0x03","areas":["DB"],"from":"%dms"}`, i, i))
+	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,"faults":[
+		{"name":"from the start","kind":"refuse","code":"0x03","areas":["DB"],"from":"0s","until":"1h"}]}`}), "s.json")
+	s := startServe(t, c)
+	wantField(t, s.first, "Listening", "event")
+	plc, err := s.connect(t)
+	if err != nil {
+		t.Fatal(err)
 	}
-	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,"faults":[` + strings.Join(faults, ",") + `]}`}), "s.json")
-	var took []time.Duration
-	for range 30 {
-		s := startServe(t, c)
-		time.Sleep(30 * time.Millisecond) // until they have begun; fewer do as well
-		events, err := s.stop()
-		if err != nil {
+	if r, err := plc.ReadArea(t.Context(), model.Address{Area: model.AreaDB, DBNumber: 1, Size: 1}); err != nil || r.ReturnCode != 0x03 {
+		t.Errorf("a client that came after the first line: %+v, %v", r, err)
+	}
+	events, err := s.stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var of []string
+	for line := range strings.Lines(events) {
+		var e serveRecord
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatal(err)
 		}
-		listening, err := time.Parse(time.RFC3339Nano, field(t, s.first, "timestamp").(string))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var zero time.Time
-		for line := range strings.Lines(events) {
-			var e serveRecord
-			if err := json.Unmarshal([]byte(line), &e); err != nil {
-				t.Fatal(err)
+		if e.Elapsed != "" {
+			of = append(of, e.Event+" "+e.Fault)
+			if len(of) == 1 && e.Reason == "" {
+				t.Errorf("%s", line)
 			}
-			at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-			elapsed, err2 := time.ParseDuration(e.Elapsed)
-			if err := errors.Join(err, err2); err != nil {
-				t.Fatalf("%v in %s", err, line)
-			}
-			if at = at.Add(-elapsed); zero.IsZero() || at.Before(zero) {
-				zero = at
-			}
-		}
-		if zero.IsZero() {
-			continue // no event yet
-		}
-		if took = append(took, listening.Sub(zero)); took[len(took)-1] < most {
-			return
 		}
 	}
-	t.Errorf("from the time zero to the listener: %v, want less than %v once", took, most)
+	if want := []string{"ClockStarted ", "FaultBegan from the start", "FaultHappened from the start"}; !slices.Equal(of, want) {
+		t.Errorf("%q, want %q", of, want)
+	}
 }
 
 func TestPrintError(t *testing.T) {

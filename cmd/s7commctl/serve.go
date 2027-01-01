@@ -81,9 +81,9 @@ stops it, with a list of all of them; with --zero-unknown it goes on with zeros.
 
 Values change when a client writes them, and as a --scenario says, which can also refuse,
 delay and lose answers, end connections and restart the simulated controller. Without one
-nothing changes by itself. The time zero of a scenario is when the simulated controller is
-made, directly before it listens. That is near to the first line of the output and not exactly
-then, so a test must not need an exact start.
+nothing changes by itself. The time zero of a scenario is after the port is open, and before the
+first line of the output is written. So a client that connects when it has read that line has
+missed only what the scenario did before its first request.
 
 It listens on the loopback address unless --listen says otherwise. On another address it
 needs --allow-client for each client, or --insecure-allow-any-client. Classic S7comm has no
@@ -264,10 +264,9 @@ func serveAt(ctx context.Context, c serveConfig, address *net.TCPAddr, admit cli
 	if err != nil {
 		return false, err
 	}
-	// The clock of the scenario begins with the twin. So nothing that can wait, such as a
-	// write, and nothing that takes long is between it and the listener.
+	// The clock of the scenario stands until openAndStart, however long this takes.
 	t, err := unlessEnded(ctx, func() (*twin.Twin, error) {
-		return newTwin(p.project, p.manifest, twin.Options{Server: serverConfig(admit, log), Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, Events: log.twin})
+		return newTwin(p.project, p.manifest, twin.Options{Server: serverConfig(admit, log), Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, WaitForStart: true, Events: log.twin})
 	}, func(t *twin.Twin) { _ = endTwin(t) })
 	if errors.Is(err, errEnded) {
 		return false, whyEnded(ctx)
@@ -283,23 +282,38 @@ func serveAt(ctx context.Context, c serveConfig, address *net.TCPAddr, admit cli
 	if ctx.Err() != nil { // a signal came first
 		return false, errors.Join(whyEnded(ctx), endTwin(t))
 	}
+	has := newServed(p, areas, t)
+	notes.print(has.report())
+	ln, began, err := openAndStart(t, address)
+	if err != nil {
+		return false, errors.Join(err, endTwin(t))
+	}
+	if !address.IP.IsLoopback() {
+		notes.print(fmt.Sprintf("warning: %s is not a loopback address: other machines can reach this simulator\n", ln.Addr()))
+	}
+	has.Timestamp, has.Address = began, ln.Addr().String()
+	log.start(stdout, has)
+	return true, errors.Join(serveOn(ctx, t.Server(), ln), finish(t, log, notes))
+}
+
+// openAndStart opens the port and then starts the clock of the scenario. So the clock has not
+// run while nobody could connect. A client that is early waits for its first answer until
+// serveOn, which is after both. began is not before the time zero.
+func openAndStart(t interface{ Start() error }, address *net.TCPAddr) (ln net.Listener, began string, err error) {
 	// With "tcp", 0.0.0.0 would be every IPv6 address too.
 	network := "tcp"
 	if address.IP.To4() != nil {
 		network = "tcp4"
 	}
-	ln, err := net.ListenTCP(network, address)
-	has := newServed(p, areas, t)
-	notes.print(has.report())
+	ln, err = net.ListenTCP(network, address)
 	if err != nil {
-		return false, errors.Join(ExitConnect(fmt.Errorf("listen failed: %w", err)), endTwin(t))
+		return nil, "", ExitConnect(fmt.Errorf("listen failed: %w", err))
 	}
-	if !address.IP.IsLoopback() {
-		notes.print(fmt.Sprintf("warning: %s is not a loopback address: other machines can reach this simulator\n", ln.Addr()))
+	if err := t.Start(); err != nil {
+		_ = ln.Close()
+		return nil, "", &ExitError{Code: codeInternal, Err: fmt.Errorf("the scenario did not start: %w", err)}
 	}
-	has.Timestamp, has.Address = timestamp(), ln.Addr().String()
-	log.start(stdout, has)
-	return true, errors.Join(serveOn(ctx, t.Server(), ln), finish(t, log, notes))
+	return ln, timestamp(), nil
 }
 
 func serverConfig(admit clientCheck, log *serveLog) server.Config {

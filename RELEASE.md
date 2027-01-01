@@ -5,7 +5,7 @@
 **Status:** draft
 **Previous release:** v0.17.0
 
-A container image with the simulated controller, for the tests of an S7 client in any language, and tests on Windows. Built on go-s7comm v0.31.0, as v0.17.0.
+A container image with the simulated controller, for the tests of an S7 client in any language, tests on Windows, an exact start for the scenarios of `serve`, and a command that looks for the new layout marker in the controller after a download. Built on go-s7comm v0.32.0 (was v0.31.0).
 
 **`serve` is a simulator and no PLC,** in the image too. Nothing in this release was compared with a physical controller.
 
@@ -16,16 +16,22 @@ A container image with the simulated controller, for the tests of an S7 client i
 After each change of a data block that such a program writes to:
 
 1. Stop all older programs that can write, before the download.
-2. After it, compare the five values of `generate marker` with those that `read` gives from the controller.
-3. Start programs that can write only when all five are equal.
+2. After it, run `s7commctl compare marker ./export --manifest plant.json --ip ...`. It is new in this release and only reads.
+3. Start programs that can write only when it ends with exit code 0.
 
-The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller). If you have loaded such a change before, do this check now. Code that only reads is not concerned.
+The steps, and what to do when it does not, are in [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller). If you have loaded such a change before, do this check now. Code that only reads is not concerned.
 
 ### Added
 
 - **The container image `ghcr.io/otfabric/s7commctl:0.18.0`** for Linux on amd64 and arm64: the binary of the release, without root and without a shell. It needs no writable file system and no capability. [docs/container.md](docs/container.md) says how to use it, and how to let clients in: nobody gets in by default, and a client through a published port often has an address of Docker.
   - It has a health check that needs no flag, `docker stop` ends it with 0, and the licences are in it.
   - It is tested and scanned on machines of both kinds before it gets its tag, and has build provenance. A tag is never given to another image, and there is no `latest`.
+- **`compare marker`** reads the layout markers and the lengths of data blocks in a controller, and compares them with those of a project. For each data block it says `equal`, `mismatch`, or `insufficient evidence` when something could not be read or was not told. Exit 0 only when all are equal, 1 for the other two, and 4, 5 or 6 when a read failed. No exit code is new. It only reads, so it has no `--dangerous`.
+  - Only S7-300 CPUs are recorded telling the length of a data block. Without it the result is `insufficient evidence` also when the marker is equal, and the output says that this is no sign of an old project. Generated code refuses to write there as well.
+  - It is about the moment of the read. It does not replace the check that generated code makes before each write, and it does not show that older programs are stopped.
+  - It was tried with simulated controllers only.
+- **`serve` starts the clock of a scenario when the port is open,** and then writes the line `Listening`. A client that connects when it has read that line has missed only what the scenario did before its first request. Before, the time zero was near to that line and not exactly known. A test counts from the `timestamp` of `Listening` ([what it can rely on](docs/commands.md#the-time-zero-of-a-scenario)).
+  - **There is one more event, `ClockStarted`,** the first one of the scenario. It is there without a `--scenario` too. A script that takes the second line for the first connection has to look at `event`.
 - **`THIRD_PARTY_NOTICES.md`** has the licences of everything in a binary.
 - **`diagnostic --format json`** has `cpu_state_error`, and `known` beside an `error`: see Fixed.
 
@@ -53,14 +59,13 @@ The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMP
 ### Known limitations
 
 - **Windows:** `taskkill` without `/F` does not end a `serve` without a window of its own, and with `/F` it ends at once, with exit 1 and maybe without its last lines. Ctrl-C and Ctrl-Break end it with 0 ([all cases](docs/commands.md#the-end-of-serve-on-windows)).
-- The simulated controller drops events when more than 1024 wait. If the one that says that the scenario failed were among them, `serve` would go on with values that stand still. No way to get there is known, since a scenario is checked before it starts.
-- The time zero of a scenario is near to the line `Listening`, and not exactly then.
 
 ### Tests
 
 - **Windows, amd64 and arm64, now in CI:** the unit tests, and the end-to-end tests with `s7commctl.exe`: Ctrl-C, Ctrl-Break, `taskkill` with and without `/F`, a stdout that is closed or blocked, a stderr that is blocked, the exit codes, and that no process is left. **v0.17.0 was built for Windows and was not tested there,** which its notes do not say. Nothing had to be changed in s7commctl for Windows.
 - **python-snap7 3.9.1 and Snap7 (1.4.3) as clients of `serve` in the image, now in CI,** on amd64 and arm64: they read values that change together, write one and read it back, get a write refused that the scenario refuses, and are served again after an ended connection. For v0.17.0 python-snap7 was tried by hand. Both were written by others than go-s7comm, and are not fully independent of each other: the API of python-snap7 follows that of Snap7. This shows that clients of others work with the simulator, and nothing about a real controller.
 - A stdout that takes nothing any more, on each system.
+- `compare marker` and generated code are asked about the same simulated controller for each answer that there is, and have to agree.
 
 ---
 

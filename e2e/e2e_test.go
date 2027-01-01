@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -326,47 +325,6 @@ func TestServeStdoutClosed(t *testing.T) {
 	}
 }
 
-// The command of EXAMPLES.md that reads the marker after a download reads the data block, also
-// when the environment names another area.
-func TestMarkerAfterDownload(t *testing.T) {
-	text, err := os.ReadFile("../EXAMPLES.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, command, _ := strings.Cut(string(text), "### After a download: is the new marker in the controller?")
-	_, command, _ = strings.Cut(command, "   s7commctl ")
-	command, _, _ = strings.Cut(command, "\n")
-	marker, code := run(t, "generate", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--block", "Drive")
-	values := regexp.MustCompile(`16#([0-9A-F]{8})`).FindAllStringSubmatch(marker, -1)
-	if code != 0 || len(values) != 5 || !strings.HasPrefix(command, "read --ip 192.168.0.1 ") {
-		t.Fatalf("%q, exit %d\n%s", command, code, marker)
-	}
-
-	r, w := pipe(t)
-	var said bytes.Buffer
-	cmd := serveDrive(w, &said)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ip, port, _ := strings.Cut(listening(t, r), ":")
-	args := strings.Fields(strings.Replace(command, "192.168.0.1", ip+" --port "+port, 1))
-	output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, args...)
-	if code != 0 {
-		t.Errorf("exit %d\n%s", code, output)
-	}
-	for _, v := range values {
-		if !strings.Contains(strings.ToUpper(output), v[1]) {
-			t.Errorf("no %s in\n%s", v[1], output)
-		}
-	}
-	if err := askToEnd(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if code := ends(t, cmd); code != 0 {
-		t.Errorf("%v\n%s", cmd.ProcessState, &said)
-	}
-}
-
 // A stdout that takes nothing any more, with somebody who still holds it: serve cannot write
 // its last lines, and says so with the exit code.
 func TestServeStdoutBlocked(t *testing.T) {
@@ -486,6 +444,120 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 	if code := ends(t, cmd); code != 0 {
 		t.Errorf("%v\n%s", cmd.ProcessState, &stderr)
+	}
+}
+
+// A download that keeps the old marker, and one that does not: compare marker finds the first
+// one, and is content with the second. The controller is a simulated S7-300, which tells the
+// length, and then an S7-1500, which does not. The command is the one of EXAMPLES.md, and the
+// environment can name an area for other commands.
+func TestCompareMarker(t *testing.T) {
+	const dir = "testdata/drive"
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	temp := t.TempDir()
+	write := func(name, text string) string {
+		name = filepath.Join(temp, name)
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	s71500 := filepath.Join(dir, "manifest.json")
+	s7300 := write("s7300.json", strings.Replace(read("manifest.json"), "S7-1500", "S7-300", 1))
+
+	// In the project nobody may write Enable any more. The layout is the same, and so are the
+	// start values of the marker: that is what a download leaves that keeps them.
+	const enable = `<Member Name="Enable" Datatype="Bool" />`
+	changed := strings.Replace(read("Drive.xml"), enable, strings.TrimSuffix(enable, " />")+
+		`><AttributeList><BooleanAttribute Name="ExternalWritable" SystemDefined="true">false</BooleanAttribute></AttributeList></Member>`, 1)
+	kept := write("kept.xml", changed)
+	words := func(export string) (w []string) {
+		output, code := run(t, "generate", "marker", export, "--manifest", s7300, "--block", "Drive")
+		if code != 0 {
+			t.Fatalf("marker: exit %d\n%s", code, output)
+		}
+		for _, f := range strings.Fields(output) {
+			if strings.HasPrefix(f, "16#") {
+				w = append(w, f)
+			}
+		}
+		return w
+	}
+	before, now := words(filepath.Join(dir, "Drive.xml")), words(kept)
+	if len(before) != 5 || len(now) != 5 || before[1] == now[1] {
+		t.Fatalf("%q, %q", before, now)
+	}
+	for i := range before {
+		changed = strings.Replace(changed, before[i], now[i], 1)
+	}
+	project := write("new.xml", changed)
+
+	examples, err := os.ReadFile("../EXAMPLES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(string(examples), "### After a download: is the new marker in the controller?")
+	_, command, _ = strings.Cut(command, "   s7commctl ")
+	command, _, _ = strings.Cut(command, "\n")
+	if command != "compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1" {
+		t.Fatalf("the first command of EXAMPLES.md after a download: %q", command)
+	}
+
+	for _, test := range []struct {
+		name, controller, manifest string
+		exit                       int
+		want                       []string
+	}{
+		{"the old marker", kept, s7300, 1, []string{"Drive (DB20): mismatch. ", "in the project:    " + strings.Join(now, " ") + "\n", "in the controller: " + strings.Join(before, " ") + "\n"}},
+		{"the new marker", project, s7300, 0, []string{"Drive (DB20): equal\n", "This does not replace the check before each write"}},
+		{"the old marker, and no length", kept, s71500, 1, []string{"Drive (DB20): mismatch. "}},
+		{"the new marker, and no length", project, s71500, 1, []string{"Drive (DB20): insufficient evidence. The marker is equal, and the length is not known.", "This is no sign of an old project"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r, w := pipe(t)
+			var stderr bytes.Buffer
+			cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", test.controller, "--manifest", test.manifest, "--listen", "127.0.0.1:0"))
+			cmd.Stdout, cmd.Stderr = w, &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			_, port, _ := strings.Cut(listening(t, r), ":")
+			args := strings.Fields(command)
+			for i, a := range args {
+				switch a {
+				case "./export":
+					args[i] = project
+				case "plant.json":
+					args[i] = s7300
+				case "192.168.0.1":
+					args[i] = "127.0.0.1"
+				}
+			}
+			output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, append(args, "--port", port)...)
+			if code != test.exit {
+				t.Errorf("exit %d, want %d", code, test.exit)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(output, want) {
+					t.Errorf("no %q in\n%s", want, output)
+				}
+			}
+			if t.Failed() || testing.Verbose() {
+				t.Log(output)
+			}
+			if err := askToEnd(cmd); err != nil {
+				t.Fatal(err)
+			}
+			if code := ends(t, cmd); code != 0 {
+				t.Errorf("%v\n%s", cmd.ProcessState, &stderr)
+			}
+		})
 	}
 }
 

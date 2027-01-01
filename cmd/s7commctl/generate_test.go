@@ -375,8 +375,8 @@ func TestGenerateMarker(t *testing.T) {
 	for _, want := range []string{
 		"A download can keep the old values in the controller, and then an older program that can write still writes.",
 		"Stop such programs before the download.",
-		`compare these values with what "read --area DB --type dword" gives for the last 20 bytes`,
-		"start programs that can write only when all five are equal",
+		`After it, run "compare marker", which compares these values with those in the controller,`,
+		"start programs that can write only when it says that they are equal",
 	} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help does not say %q:\n%s", want, help)

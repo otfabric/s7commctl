@@ -28,7 +28,7 @@ Other failures print a message on stderr and nothing on stdout. Exception: once 
 | `auto_rack_slot` | `rack`, `slot` (the configured values) |
 | `explicit_tsap` | `local_tsap`, `remote_tsap` |
 
-`read` nests them under `request.connection`. `probe`, `compare`, `profile` and `scan read-ranges` do not print them.
+`read` nests them under `request.connection`. `probe`, `compare read`, `profile` and `scan read-ranges` do not print them.
 
 ## Commands
 
@@ -155,6 +155,24 @@ Only with `--output` and a file: without it, stdout has the code. `request`: `pa
 
 `request`: `paths`, `block`. `result`: `block`, `member` (`LayoutMarker`) and `start_values`, an array of five strings such as `"16#53374D02"`.
 
+### `compare marker`
+
+`request`: connection fields, `paths`, `blocks` (the names of the data blocks that were compared).
+
+`result`: `verdict` and `blocks`, an array with one object for each data block:
+
+| Key | Meaning |
+|---|---|
+| `block`, `number` | Its name and number in the project |
+| `verdict` | `equal`, `mismatch` or `insufficient evidence`. That of `result` is `mismatch` when one data block is, and `equal` only when all are |
+| `marker` | `equal`; `other`, `other-version` or `none` (a mismatch); `not-there`, `refused` or `not-read` (no evidence). `not-there` is also a data block that is shorter |
+| `length` | `equal`, `other` (a mismatch), or `unknown`: the controller did not tell it, or its answer can mean both |
+| `marker_reason`, `length_reason` | Why it is not equal (string, for people), null when it is |
+| `project_marker`, `controller_marker` | The five values, such as `"16#53374D02"`. `controller_marker` is null when it was not read |
+| `project_length` | In bytes |
+
+A marker that is equal in a data block whose length is not known: `select(.marker == "equal" and .length == "unknown")`. That is no sign of an old project.
+
 ### `compare read`
 
 `request`: `area`, `db_number`, `offset`, `size`, `candidates` (array of `rack`, `slot`).
@@ -197,7 +215,8 @@ Every line has `timestamp` (RFC 3339 in UTC) and `event`. Keys that say nothing 
 
 | Key of the first line | Meaning |
 |---|---|
-| `event` | `Listening` |
+| `event` | `Listening`: the port is open and the clock of the scenario runs |
+| `timestamp` | Not before the time zero of the scenario: a test counts from here ([what it can rely on](commands.md#the-time-zero-of-a-scenario)) |
 | `address` | Where it listens, with the port that it got |
 | `simulated` | Always true: this is no PLC |
 | `data_blocks` | How many a client can reach |
@@ -210,7 +229,8 @@ Every line has `timestamp` (RFC 3339 in UTC) and `event`. Keys that say nothing 
 | `ConnectionOpened`, `ConnectionClosed`, `ConnectionRefused` | A client. One that only looks whether the port is open, as `--check` does, is refused too. Those that `serve` ends when it ends are `ConnectionClosed` too | `connection`, `remote`, `reason`; `count` when the line is for several |
 | `ItemRefused` | An address that is not there, or a write to a protected data block. With `0x01 hardware fault`, a write that was not done because its connection ended first, as when `serve` ends with clients that write | `connection`, `remote`, `function`, `address`, `size` in bytes, `reason` |
 | `RequestRefused` | A request that is not served: `not-served`, `malformed`, `too-large` or `no-data` | `connection`, `remote`, `function`, `reason` |
-| `FaultBegan`, `FaultHappened`, `FaultEnded`, `SimulatedRestart`, `CPUStateChanged`, `StepsMissed`, `TaskFailed` | What the scenario did, or could not do: the events of go-s7comm's package [twin](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#EventKind), which can get more | `elapsed` (since the start, or since the last simulated restart, such as `2.5s`), `reason`; `fault`, `task` and `connection` when it is about one |
+| `ClockStarted` | The clock of the scenario runs, also without a `--scenario`. It is there once, before every other event of the scenario. Its `timestamp` is when it was printed | `elapsed` (`0s`), `reason` |
+| `FaultBegan`, `FaultHappened`, `FaultEnded`, `SimulatedRestart`, `CPUStateChanged`, `StepsMissed`, `TaskFailed` | What the scenario did, or could not do: the events of go-s7comm's package [twin](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#EventKind), which can get more | `elapsed` (since the time zero, or since the last simulated restart, such as `2.5s`), `reason`; `fault`, `task` and `connection` when it is about one |
 
 Each line on stderr about what is missing has the same `name` and `reason` as the entry here.
 
