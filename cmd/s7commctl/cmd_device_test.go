@@ -737,6 +737,16 @@ func TestDiagnostic_ReadFailure(t *testing.T) {
 	}
 }
 
+// Port 0 is port 102, and the output names the port that was used. The connection fails at the
+// proxy, so nothing depends on what listens on port 102 here.
+func TestDiagnostic_PortZero(t *testing.T) {
+	r := runCLI(t, "diagnostic", "--ip", "127.0.0.1", "--port", "0", "--proxy", "socks5://127.0.0.1:"+closedPort(t),
+		"--format", "json").wantFailure(t, "connect failed")
+	m := r.jsonOut(t)
+	wantField(t, m, float64(102), "target", "port")
+	wantField(t, m, "runtime", "error", "code")
+}
+
 // A CPU can refuse the diagnostic buffer, its state or its protection level, and answer the
 // others: what is known is there, and what is not has its reason. The exit code is that of the
 // diagnostic buffer alone.
