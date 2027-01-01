@@ -370,6 +370,21 @@ func TestPcapDecode_Failures(t *testing.T) {
 	runCLI(t, "pcap-decode", "--file", garbage).wantFailure(t, "unsupported pcap magic")
 }
 
+// The end of a file is not the end of a connection, which would be 4.
+func TestPcapDecode_CutFile(t *testing.T) {
+	whole, err := os.ReadFile(writePCAP(t, buildEtherIPv4TCP(t, "10.0.0.1", "10.0.0.2", 45000, 102, s7ReadRequestFrame(9))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{0, 10, 24 + 16 + 1, len(whole) - 1} {
+		file := filepath.Join(t.TempDir(), "cut.pcap")
+		if err := os.WriteFile(file, whole[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runCLI(t, "pcap-decode", "--file", file).exits(t, 6, "EOF")
+	}
+}
+
 func TestReadPCAPPackets_Malformed(t *testing.T) {
 	valid := buildPCAP(nil)
 	notEthernet := append([]byte(nil), valid...)
@@ -383,6 +398,7 @@ func TestReadPCAPPackets_Malformed(t *testing.T) {
 		{"short header", valid[:10], "read pcap global header"},
 		{"linktype", notEthernet, "unsupported pcap linktype 113"},
 		{"truncated payload", append(buildPCAP(nil), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 1), "read pcap packet payload"},
+		{"no payload", append(buildPCAP(nil), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0), "read pcap packet payload"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := readPCAPPackets(bytes.NewReader(tc.blob)); err == nil || !strings.Contains(err.Error(), tc.want) {

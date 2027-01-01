@@ -14,9 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -289,6 +290,27 @@ func ends(t *testing.T, cmd *exec.Cmd) int {
 	return cmd.ProcessState.ExitCode() // -1 after a signal
 }
 
+// askAgainUntilItEnds asks the process to end every half a second, and returns its exit code. Not
+// twice only: the system can make one of two signals when the process did not take the first.
+func askAgainUntilItEnds(t *testing.T, cmd *exec.Cmd) int {
+	t.Helper()
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	asking.Go(func() {
+		for {
+			_ = askToEnd(cmd)
+			select {
+			case <-stop:
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	})
+	defer asking.Wait()
+	defer close(stop)
+	return ends(t, cmd)
+}
+
 // A reader of stdout that goes away ends serve with an exit code and not by SIGPIPE: with the
 // first line when it is not there from the start, and with the next line when it goes later.
 // Then stderr can be one that takes nothing.
@@ -323,47 +345,6 @@ func TestServeStdoutClosed(t *testing.T) {
 			t.Errorf("later %v: %v, want exit 10\n%s", later, cmd.ProcessState, &said)
 		}
 		_ = errR.Close()
-	}
-}
-
-// The command of EXAMPLES.md that reads the marker after a download reads the data block, also
-// when the environment names another area.
-func TestMarkerAfterDownload(t *testing.T) {
-	text, err := os.ReadFile("../EXAMPLES.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, command, _ := strings.Cut(string(text), "### After a download: is the new marker in the controller?")
-	_, command, _ = strings.Cut(command, "   s7commctl ")
-	command, _, _ = strings.Cut(command, "\n")
-	marker, code := run(t, "generate", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--block", "Drive")
-	values := regexp.MustCompile(`16#([0-9A-F]{8})`).FindAllStringSubmatch(marker, -1)
-	if code != 0 || len(values) != 5 || !strings.HasPrefix(command, "read --ip 192.168.0.1 ") {
-		t.Fatalf("%q, exit %d\n%s", command, code, marker)
-	}
-
-	r, w := pipe(t)
-	var said bytes.Buffer
-	cmd := serveDrive(w, &said)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ip, port, _ := strings.Cut(listening(t, r), ":")
-	args := strings.Fields(strings.Replace(command, "192.168.0.1", ip+" --port "+port, 1))
-	output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, args...)
-	if code != 0 {
-		t.Errorf("exit %d\n%s", code, output)
-	}
-	for _, v := range values {
-		if !strings.Contains(strings.ToUpper(output), v[1]) {
-			t.Errorf("no %s in\n%s", v[1], output)
-		}
-	}
-	if err := askToEnd(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if code := ends(t, cmd); code != 0 {
-		t.Errorf("%v\n%s", cmd.ProcessState, &said)
 	}
 }
 
@@ -457,6 +438,102 @@ func TestServeSignalBeforeListening(t *testing.T) {
 	}
 }
 
+// A stdout that nobody reads any more holds pcap-decode, and a signal alone does not change that.
+// A second one ends it, with 130.
+func TestSecondSignalEndsWhatHangs(t *testing.T) {
+	// A capture with more lines of output than a pipe takes. Each is the same frame without data.
+	capture := []byte{0xD4, 0xC3, 0xB2, 0xA1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0, 0}
+	tpkt := []byte{3, 0, 0, 7, 2, 0xF0, 0x80}
+	packet := slices.Concat(
+		make([]byte, 12), []byte{8, 0}, // Ethernet
+		[]byte{0x45, 0, 0, byte(40 + len(tpkt)), 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2},
+		[]byte{0xC3, 0x50, 0, 102, 0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0x10, 0, 0, 0, 0, 0, 0}, tpkt)
+	size := byte(len(packet))
+	for range 20000 {
+		capture = append(append(capture, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, size, 0, 0, 0), packet...)
+	}
+	file := filepath.Join(t.TempDir(), "long.pcap")
+	if err := os.WriteFile(file, capture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w := pipe(t)
+	var stderr bytes.Buffer
+	cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "pcap-decode", "--file", file))
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1)); err != nil { // it is at work now, and nobody reads on
+		t.Error(err)
+	}
+	if code := askAgainUntilItEnds(t, cmd); code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal" {
+		t.Errorf("exit %d, want 130\n%s", code, &stderr)
+	}
+}
+
+// When stdout and stderr take nothing, the end of serve takes longer than the second after which
+// another signal ends other commands. serve keeps its own end, and its exit code.
+func TestServeIsNotEndedByASecondSignal(t *testing.T) {
+	r, w := pipe(t)
+	_, errW := pipe(t)
+	cmd := serveDrive(w, errW)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	address := listening(t, r)
+	fill(t, w)
+	fill(t, errW)
+	conn, err := net.Dial("tcp", address) // which makes a line
+	if err != nil {
+		t.Error(err)
+	} else {
+		_ = conn.Close()
+	}
+	start := time.Now()
+	if code := askAgainUntilItEnds(t, cmd); code != 10 {
+		t.Errorf("%v, want exit 10", cmd.ProcessState)
+	}
+	t.Logf("it ended after %v", time.Since(start)) // with less than a second it would be no test
+}
+
+// A write that the PLC has confirmed, and a stdout that takes nothing: the second signal ends it,
+// and the error says that the value was written.
+func TestSecondSignalAfterAWrite(t *testing.T) {
+	r, w := pipe(t)
+	var said bytes.Buffer
+	plc := serveDrive(w, &said)
+	if err := plc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ip, port, _ := strings.Cut(listening(t, r), ":")
+	_, full := pipe(t)
+	fill(t, full)
+	// Nothing tells when the write is done. When a signal came before that, the test waits longer.
+	for wait := 200 * time.Millisecond; ; wait *= 2 {
+		var stderr bytes.Buffer
+		cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "write", "--dangerous", "--force", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "0", "--value", "00000001", "--timeout", "60000"))
+		cmd.Stdout, cmd.Stderr = full, &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(wait)
+		code := askAgainUntilItEnds(t, cmd)
+		if early := endedBySystem(cmd) || strings.Contains(stderr.String(), " failed: "); early && wait < 20*time.Second {
+			continue
+		}
+		if code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal; the value was written" {
+			t.Errorf("exit %d, want 130\n%s", code, &stderr)
+		}
+		break
+	}
+	if err := askToEnd(plc); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, plc); code != 0 {
+		t.Errorf("serve: %v\n%s", plc.ProcessState, &said)
+	}
+}
+
 // The code of generate go writes to a simulated S7-300, which tells the length of a data
 // block. That is no evidence about a real one.
 func TestServeGeneratedWrite(t *testing.T) {
@@ -486,6 +563,171 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 	if code := ends(t, cmd); code != 0 {
 		t.Errorf("%v\n%s", cmd.ProcessState, &stderr)
+	}
+}
+
+// A password in the proxy, here from the environment, is in no output.
+func TestProxyPasswordIsNotPrinted(t *testing.T) {
+	env := []string{"S7COMMCTL_PROXY=socks5://user:secret@127.0.0.1:9"}
+	for _, args := range [][]string{
+		{"compare", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--ip", "127.0.0.1", "--format", "json"},
+		{"write", "--dangerous", "--force", "--value", "01", "--ip", "127.0.0.1"}, {"read", "--ip", "127.0.0.1"}, {"discover", "--cidr", "192.0.2.0/30"},
+		{"read", "--help"}, {"compare", "marker", "--help"}, {"discover", "--help"},
+	} {
+		output, code := runEnv(t, env, args...)
+		want := 2
+		if args[len(args)-1] == "--help" {
+			want = 0
+		}
+		if code != want || strings.Contains(output, "secret") {
+			t.Errorf("%v: exit %d\n%s", args, code, output)
+		}
+	}
+}
+
+// wantScript runs the script of EXAMPLES.md. What comes after it, which starts the programs that
+// write, runs only when the comparison ends with 0, and otherwise the script ends with its code.
+func wantScript(t *testing.T, script string, want int) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	_, err2 := exec.LookPath("jq")
+	if err := errors.Join(err, err2); runtime.GOOS == "windows" || err != nil {
+		t.Logf("the script was not run: %v", err)
+		return
+	}
+	script = `s7commctl() { "$S7COMMCTL_E2E_BIN" "$@"; }` + "\n" + script + "\necho PROGRAMS THAT WRITE\n"
+	for _, options := range []string{"-c", "-ec"} { // a CI job often has -e
+		cmd := exec.Command(bash, options, script)
+		cmd.Dir = t.TempDir() // for marker.json
+		bin, err := filepath.Abs(os.Getenv("S7COMMCTL_E2E_BIN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(os.Environ(), "S7COMMCTL_E2E_BIN="+bin)
+		output, _ := cmd.CombinedOutput()
+		if code, goesOn := cmd.ProcessState.ExitCode(), strings.Contains(string(output), "PROGRAMS THAT WRITE"); code != want || goesOn != (want == 0) || !strings.Contains(string(output), "Drive\t") {
+			t.Errorf("bash %s: exit %d, want %d, goes on %v\n%s", options, code, want, goesOn, output)
+		}
+	}
+}
+
+// A download that keeps the old marker, and one that does not: compare marker finds the first
+// one, and is content with the second. The controller is a simulated S7-300, which tells the
+// length, and then an S7-1500, which does not. The command is the one of EXAMPLES.md, and the
+// environment can name an area for other commands.
+func TestCompareMarker(t *testing.T) {
+	const dir = "testdata/drive"
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	temp := t.TempDir()
+	write := func(name, text string) string {
+		name = filepath.Join(temp, name)
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	s71500 := filepath.Join(dir, "manifest.json")
+	s7300 := write("s7300.json", strings.Replace(read("manifest.json"), "S7-1500", "S7-300", 1))
+
+	// In the project nobody may write Enable any more. The layout is the same, and so are the
+	// start values of the marker: that is what a download leaves that keeps them.
+	const enable = `<Member Name="Enable" Datatype="Bool" />`
+	changed := strings.Replace(read("Drive.xml"), enable, strings.TrimSuffix(enable, " />")+
+		`><AttributeList><BooleanAttribute Name="ExternalWritable" SystemDefined="true">false</BooleanAttribute></AttributeList></Member>`, 1)
+	kept := write("kept.xml", changed)
+	words := func(export string) (w []string) {
+		output, code := run(t, "generate", "marker", export, "--manifest", s7300, "--block", "Drive")
+		if code != 0 {
+			t.Fatalf("marker: exit %d\n%s", code, output)
+		}
+		for _, f := range strings.Fields(output) {
+			if strings.HasPrefix(f, "16#") {
+				w = append(w, f)
+			}
+		}
+		return w
+	}
+	before, now := words(filepath.Join(dir, "Drive.xml")), words(kept)
+	if len(before) != 5 || len(now) != 5 || before[1] == now[1] {
+		t.Fatalf("%q, %q", before, now)
+	}
+	for i := range before {
+		changed = strings.Replace(changed, before[i], now[i], 1)
+	}
+	project := write("new.xml", changed)
+
+	examples, err := os.ReadFile("../EXAMPLES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(string(examples), "### After a download: is the new marker in the controller?")
+	_, command, _ = strings.Cut(command, "   s7commctl ")
+	command, _, _ = strings.Cut(command, "\n")
+	_, script, _ := strings.Cut(string(examples), "\n```bash\ncode=0\n")
+	script, _, _ = strings.Cut("code=0\n"+script, "\n```\n")
+	if !strings.Contains(script, "s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 ") {
+		t.Fatalf("the script of EXAMPLES.md: %q", script)
+	}
+	if command != "compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1" {
+		t.Fatalf("the first command of EXAMPLES.md after a download: %q", command)
+	}
+
+	for _, test := range []struct {
+		name, controller, manifest string
+		exit                       int
+		want                       []string
+	}{
+		{"the old marker", kept, s7300, 1, []string{"Drive (DB20): mismatch. ", "in the project:    " + strings.Join(now, " ") + "\n", "in the controller: " + strings.Join(before, " ") + "\n"}},
+		{"the new marker", project, s7300, 0, []string{"Drive (DB20): equal\n", "This does not replace the check before each write"}},
+		{"the old marker, and no length", kept, s71500, 1, []string{"Drive (DB20): mismatch. "}},
+		{"the new marker, and no length", project, s71500, 1, []string{"Drive (DB20): insufficient evidence. The marker is equal, and the length is not known.", "This is no sign of an old project"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r, w := pipe(t)
+			var stderr bytes.Buffer
+			cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", test.controller, "--manifest", test.manifest, "--listen", "127.0.0.1:0"))
+			cmd.Stdout, cmd.Stderr = w, &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			_, port, _ := strings.Cut(listening(t, r), ":")
+			args := strings.Fields(command)
+			for i, a := range args {
+				switch a {
+				case "./export":
+					args[i] = project
+				case "plant.json":
+					args[i] = s7300
+				case "192.168.0.1":
+					args[i] = "127.0.0.1"
+				}
+			}
+			output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, append(args, "--port", port)...)
+			if code != test.exit {
+				t.Errorf("exit %d, want %d", code, test.exit)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(output, want) {
+					t.Errorf("no %q in\n%s", want, output)
+				}
+			}
+			if t.Failed() || testing.Verbose() {
+				t.Log(output)
+			}
+			wantScript(t, strings.NewReplacer("./export", "'"+project+"'", "plant.json", "'"+s7300+"'", "192.168.0.1", "127.0.0.1 --port "+port).Replace(script), test.exit)
+			if err := askToEnd(cmd); err != nil {
+				t.Fatal(err)
+			}
+			if code := ends(t, cmd); code != 0 {
+				t.Errorf("%v\n%s", cmd.ProcessState, &stderr)
+			}
+		})
 	}
 }
 

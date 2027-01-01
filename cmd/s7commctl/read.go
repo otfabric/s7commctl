@@ -72,24 +72,26 @@ func runRead(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return ExitRuntime(fmt.Errorf("read failed: %w", err))
 	}
+	if err := cmd.Context().Err(); err != nil && !result.OK() { // what an interrupt cut short is no result
+		return ExitRuntime(fmt.Errorf("read failed: %w", err))
+	}
 
 	if readConfig.Quiet {
 		if result != nil && len(result.Data) > 0 {
 			_, _ = fmt.Fprintln(os.Stdout, hex.EncodeToString(result.Data))
 		}
-		return nil
+	} else {
+		port := readConfig.Port
+		if port == 0 {
+			port = 102
+		}
+		meta := &output.ReadResultMeta{
+			IP: readConfig.IP, Port: port,
+			Area: readConfig.Area, DBNumber: readConfig.DBNumber, Offset: readConfig.Offset, RequestedSize: readConfig.Size,
+			ConnectionRequest: readConfig.ConnectionRequestMeta(),
+		}
+		_, _ = fmt.Fprint(os.Stdout, output.FormatReadResult(result, readConfig.Type, readConfig.Format, meta))
 	}
-
-	port := readConfig.Port
-	if port == 0 {
-		port = 102
-	}
-	meta := &output.ReadResultMeta{
-		IP: readConfig.IP, Port: port,
-		Area: readConfig.Area, DBNumber: readConfig.DBNumber, Offset: readConfig.Offset, RequestedSize: readConfig.Size,
-		ConnectionRequest: readConfig.ConnectionRequestMeta(),
-	}
-	_, _ = fmt.Fprint(os.Stdout, output.FormatReadResult(result, readConfig.Type, readConfig.Format, meta))
 	if result != nil && result.Err() != nil && readConfig.StrictRead {
 		return ExitOperation(result.Err())
 	}

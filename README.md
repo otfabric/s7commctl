@@ -99,6 +99,7 @@ Current status:
 	- Output modes: human/table, JSON, quiet, hex dump
 	- Advanced commands: sniff, pcap-decode, replay scaffold, periodic record
 	- TIA Portal exports, offline: `project` (inspect, validate, diff) and `generate` (Go code; experimental)
+	- `compare marker`: whether the layout markers in a controller are those of the project, after a download (read only)
 	- A simulated controller from TIA Portal exports: `serve` (experimental). It is no PLC and runs no PLC program
 - Partial
 	- Discovery CPU type extraction is not guaranteed on every target/model
@@ -203,6 +204,7 @@ s7commctl
 ├── scan
 │   └── read-ranges
 ├── compare
+│   ├── marker
 │   └── read
 ├── profile
 ├── project
@@ -331,7 +333,13 @@ Run the same read on multiple rack/slot pairs and see if results are identical (
 s7commctl compare read --ip 192.168.1.10 --area DB --db 1 --offset 0 --size 32 --candidates 0/0,0/1,0/2
 ```
 
-`--timeout` bounds each candidate's connect and, separately, its read, so a PLC that goes silent after setup times out instead of blocking.
+Whether a download brought the new layout markers, for programs with generated code that writes (see [Go code from a TIA Portal project](#18-go-code-from-a-tia-portal-project)):
+
+```bash
+s7commctl compare marker ./export --manifest plant.json --ip 192.168.1.10
+```
+
+In `compare read`, `--timeout` bounds each candidate's connect and, separately, its read, so a PLC that goes silent after setup times out instead of blocking.
 
 Table output includes a **SameAsBaseline** column (baseline/yes/no). Use `--repeat` and `--interval-ms` for multiple runs when data may change (e.g. Q area).
 
@@ -532,7 +540,7 @@ speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a floa
 1. The data block is in an export in XML, belongs to no safety program, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
 2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal and export the block again. Do so after each change of the block or of who may write to it. **Then somebody has to check that they are in the controller,** because a download can keep the old ones:
    - Before the download, stop every older program that can write. A new marker in the project does not stop it, only one in the controller does.
-   - After the download, read the marker in the controller and compare it with the one of the project. Start programs that can write only when all five values are equal. [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller) has the two commands, and what to do when they are not.
+   - After the download, compare the marker in the controller with the one of the project: `s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1`. It only reads. The first line says which controller it asked. In a script, name each data block that programs write with `--block`. Start programs that can write only when it ends with exit code 0. [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller) says what to do when it does not. It does not replace the check of step 4.
 3. `s7commctl generate go ./export --manifest plant.json --writable Drive.Setpoint --output plc/plc.go` names each value to write, one by one. A value that the project forbids is an error, and there is no code. No flag gets around that.
 4. The program permits each write in a function of its own, and the code compares the length and the marker of the block with those in the PLC before it. What that shows and what it cannot is in go-s7comm's [API.md](https://github.com/otfabric/go-s7comm/blob/main/API.md#writes-from-generated-code).
 
@@ -588,7 +596,7 @@ s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 -
 
 - **What is not there** is a line on stderr with the reason: a data block with optimized access or without a number, and a tag without a usable address. The first line of the output says how many of the data blocks are there. When nothing is left, `serve` does not start.
 - **A start value that is not understood stops it,** with a list of all of them (exit 3). `--zero-unknown` goes on with zeros and prints which.
-- **Values** change when a client writes them and as the scenario says. Without one, nothing changes by itself. Its time zero is when the simulated controller is made, directly before it listens; that is near to the first line of the output and not exactly then. The forms of a signal and the kinds of faults are in go-s7comm's guide [Test without a PLC](https://github.com/otfabric/go-s7comm/blob/main/docs/guides/test-without-a-plc.md).
+- **Values** change when a client writes them and as the scenario says. Without one, nothing changes by itself. Its time zero is after the port is open and before the first line of the output is written, so a client that connects when it has read that line has missed only what the scenario did before its first request ([what a test can rely on](docs/commands.md#the-time-zero-of-a-scenario)). The forms of a signal and the kinds of faults are in go-s7comm's guide [Test without a PLC](https://github.com/otfabric/go-s7comm/blob/main/docs/guides/test-without-a-plc.md).
 - **The output** has connections, what was refused, and what the scenario did. A write that was done is not in it.
 - **Who may connect.** It listens on `127.0.0.1:1102`. On another address it starts only with `--allow-client` for each client, or with `--insecure-allow-any-client`. Classic S7comm has no authentication, and an IP address is only what the network says: this keeps out mistakes and no attacker.
 - **Writes need no `--dangerous` here.** That flag protects a controller, and `serve` connects to none: a write of a client changes the memory of this command. A data block that is write-protected as a whole, such as `READ_ONLY`, refuses it; what the project says of single members holds only for generated code. A write that works here is no evidence that a real controller accepts it, or that it is safe.
@@ -602,9 +610,9 @@ s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 -
 
 ## Reaching the PLC: proxy and source address
 
-Every command that connects to a PLC (`identify`, `read`, `write`, `list`, `block`, `blocks`, `diagnostic`, `fingerprint`, `scan`, `record`, `probe rackslot`, `compare read`, `profile` and `discover`) accepts two flags for how the TCP connection is opened:
+Every command that connects to a PLC (`identify`, `read`, `write`, `list`, `block`, `blocks`, `diagnostic`, `fingerprint`, `scan`, `record`, `probe rackslot`, `compare read`, `compare marker`, `profile` and `discover`) accepts two flags for how the TCP connection is opened:
 
-- `--proxy socks5://host:port` connects through a SOCKS5 proxy (RFC 1928, no authentication), for example an SSH jump host into the plant network (`ssh -D 1080 jumphost`). `socks5h://` sends host names to the proxy to resolve. Proxy credentials are not supported.
+- `--proxy socks5://host:port` connects through a SOCKS5 proxy (RFC 1928, no authentication), for example an SSH jump host into the plant network (`ssh -D 1080 jumphost`). `socks5h://` sends host names to the proxy to resolve. Proxy credentials are not supported: a value with them is refused, and is not printed.
 - `--source-addr <ip>` connects from that local address, on a host with several networks (an OT and an office interface, say).
 
 With both, the connection to the proxy is made from the source address.

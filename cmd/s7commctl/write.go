@@ -6,9 +6,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -66,7 +68,11 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 
 	if !writeConfig.Force {
-		if !confirmWrite(os.Stdin, writePrompt(writeConfig, area, plan)) {
+		yes, err := askWrite(cmd.Context(), os.Stdin, os.Stderr, writePrompt(writeConfig, area, plan))
+		if err != nil {
+			return ExitRuntime(err)
+		}
+		if !yes {
 			return ExitUsage(fmt.Errorf("write aborted by user"))
 		}
 	}
@@ -74,15 +80,18 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	c := client.New(writeConfig.IP, opts...)
 
 	if err := c.Connect(cmd.Context()); err != nil {
-		return ExitConnect(fmt.Errorf("connect failed: %w", err))
+		return nothingWritten(ExitConnect(fmt.Errorf("connect failed: %w", err)))
 	}
 	defer func() { _ = c.Close() }()
 
 	if plan.str {
 		if err := checkStringFits(cmd.Context(), c, area, writeConfig); err != nil {
-			return err
+			return nothingWritten(err)
 		}
 	}
+	// The library sends what does not fit in one request in parts.
+	oneRequest := plan.bit >= 0 || len(plan.data) <= (c.ConnectionInfo().PDUSize-wire.WriteVarRequestOverhead)&^1
+	signalMeanwhile.Store(new("the outcome of the write is unknown: read the value back"))
 	if plan.bit >= 0 {
 		err = c.WriteBit(cmd.Context(), model.BitAddress{
 			Area:       area,
@@ -99,8 +108,9 @@ func runWrite(cmd *cobra.Command, args []string) error {
 		}, plan.data)
 	}
 	if err != nil {
-		return ExitRuntime(fmt.Errorf("write failed: %w", err))
+		return failedWrite(ExitRuntime(fmt.Errorf("write failed: %w", err)), oneRequest)
 	}
+	signalMeanwhile.Store(new("the value was written"))
 
 	if writeConfig.Quiet {
 		return nil
@@ -140,6 +150,52 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "Successfully wrote %d bytes to %s%s\n", len(plan.data), plan.address, plan.noteSuffix())
 	return nil
+}
+
+// failedWrite adds to the error of a write what the PLC has of the value. Only two kinds of error
+// say that a request changed nothing: one that came before it was sent, and a clear refusal.
+// After every other one it is not known, also when there was an answer that cannot be used. Of
+// more than one request, the ones before can be written.
+func failedWrite(err error, oneRequest bool) error {
+	switch {
+	case exitCode(err) == codeUsage: // the library refuses the address before the first request
+		return err
+	case errors.Is(err, client.ErrOutcomeUnknown): // the library says so itself
+		return addToError(err, "read the value back")
+	case !refused(err) && !notSent(err):
+		return addToError(err, "outcome unknown: the write request was sent, and its answer cannot be used; read the value back")
+	case !oneRequest:
+		return addToError(err, "the value needs more than one request, and a part of it can be written: read it back")
+	case refused(err):
+		return err
+	}
+	return nothingWritten(err)
+}
+
+// refused reports whether the PLC has answered a write with an error of its own, in the header or
+// for the item. An error without a code is one of the library, about an answer it cannot use.
+func refused(err error) bool {
+	e, ok := errors.AsType[*wire.S7Error](err)
+	return ok && !errors.Is(err, client.ErrProtocolFailure) && (e.Class != 0 || e.Code != 0)
+}
+
+// notSent reports whether the library gave up before it sent the request. Otherwise an error of
+// these matches ErrOutcomeUnknown too.
+func notSent(err error) bool {
+	return slices.ContainsFunc([]error{context.Canceled, context.DeadlineExceeded, client.ErrNotConnected, client.ErrClosed, client.ErrNotAllowed, client.ErrRequestExceedsPDU},
+		func(e error) bool { return errors.Is(err, e) })
+}
+
+// nothingWritten is for an error before the write.
+func nothingWritten(err error) error {
+	if exitCode(err) == codeUsage {
+		return err // it is about the command, and says what is wrong
+	}
+	return addToError(err, "nothing was written")
+}
+
+func addToError(err error, text string) error {
+	return &ExitError{Code: exitCode(err), Err: fmt.Errorf("%w; %s", err, text)}
 }
 
 // maxValuePreview is how much of --value the JSON request and the prompt show.
@@ -354,12 +410,31 @@ func writePrompt(cfg config.WriteConfig, area model.Area, plan writePlan) string
 		what, strings.ToLower(cfg.Type), value, plan.address, where, cfg.IP, port, conn)
 }
 
-func confirmWrite(in io.Reader, prompt string) bool {
-	fmt.Fprint(os.Stderr, prompt)
+// askWrite asks the question, and waits for the answer until ctx ends. Then it ends the line of
+// the question, so that the error does not stand behind it.
+func askWrite(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
+	asked := make(chan struct{})
+	yes, err := unlessEnded(ctx, func() (bool, error) {
+		_, _ = fmt.Fprint(out, prompt)
+		close(asked)
+		return confirmWrite(in, out), nil
+	}, nil)
+	if err != nil {
+		select {
+		case <-asked:
+			_, _ = fmt.Fprintln(out)
+		default: // maybe out takes nothing
+		}
+		return false, fmt.Errorf("%w; nothing was written", ctx.Err())
+	}
+	return yes, nil
+}
+
+func confirmWrite(in io.Reader, out io.Writer) bool {
 	reader := bufio.NewReader(in)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "confirmation input unavailable")
+		_, _ = fmt.Fprintln(out, "confirmation input unavailable")
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(line), "yes")

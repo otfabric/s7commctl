@@ -18,6 +18,7 @@ All examples below were run against **192.168.0.1**. No `write` or `block upload
 - [Compare read](#compare-read)
 - [Project (TIA Portal exports, offline)](#project-tia-portal-exports-offline)
 - [Generate (Go code from TIA Portal exports, offline)](#generate-go-code-from-tia-portal-exports-offline)
+  - [Compare marker: is the new marker in the controller?](#after-a-download-is-the-new-marker-in-the-controller)
 - [Record (periodic reads to file)](#record-periodic-reads-to-file)
 - [Sniff, pcap-decode, replay](#sniff-pcap-decode-replay)
 - [Serve (a simulated controller from TIA Portal exports)](#serve-a-simulated-controller-from-tia-portal-exports)
@@ -616,16 +617,47 @@ Start values of LayoutMarker in Drive:
 A new marker in the project stops an older program only when it is in the controller too, and a download can keep the old one. Siemens describes that the actual values of a data block stay when it is loaded in RUN with the same structure, and the retentive ones also in STOP. The older program then finds the marker that it was made with, and writes.
 
 1. **Before the download,** stop every program that was made from the project before and can write.
-2. **After it,** read the marker in the controller. It is the last 20 bytes of the data block, so the offset is its length less 20: here 30 bytes, and 10.
+2. **After it,** compare the markers in the controller with those of the project. This only reads:
 
    ```bash
-   s7commctl read --ip 192.168.0.1 --rack 0 --slot 1 --area DB --db 20 --offset 10 --size 20 --type dword --strict-read
+   s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1
    ```
 
-3. **Compare all five values** with those of `generate marker` above. `read` has them in hexadecimal in brackets. The exit code 0 says only that there are values, and not that they are equal. With `--strict-read` it is 1 when the PLC refuses the read.
-4. **Start programs that can write only when all five are equal.** If not, the data block did not get its start values. Somebody who knows the process decides how and when it gets them, because that can reset other values and stop the CPU. Then read again.
+   **Look at the first line:** it says which controller was asked, and how. Variables such as `S7COMMCTL_PORT` and `S7COMMCTL_LOCAL_TSAP`, maybe left from a try with `serve`, count for this command too, and TSAPs win over `--rack` and `--slot`.
 
-This shows the marker at the moment of the read, so do it after each download. Why, and what Siemens says: [ADR 0004 of go-s7comm](https://github.com/otfabric/go-s7comm/blob/main/docs/adr/0004-writes-from-generated-code.md).
+   It takes every data block that has a member `LayoutMarker`, or those of `--block`. **The line `Not compared` names the others.** Is one of them written by a program? Then its marker is missing in the project, and the exit code does not say so. Take the XML and the manifest that the code was made from.
+
+3. **Start programs that can write only when it says `equal`,** which is exit code 0. A data block that kept the old marker looks like this, with exit code 1:
+
+   ```
+   Controller: 192.168.0.1, port 102, rack 0, slot 1
+   Drive (DB20): mismatch. The project from before can still be in the controller: start no program that writes
+     marker: the marker of another layout, or of one with other restrictions
+     in the project:    16#53374D02 16#08F97BAE 16#4C2A41F4 16#611E5270 16#E8F778A5
+     in the controller: 16#53374D02 16#AF81307E 16#7B22584A 16#3F281605 16#B07FC490
+   0 of 1 compared data block(s) equal, 1 mismatch, at the moment of the read. This does not replace the check before each write, and does not show that older programs are stopped
+   Not compared, 1 other data block(s) of the project: Recipe
+   ```
+
+4. **On a mismatch,** the data block did not get its start values. Somebody who knows the process decides how and when it gets them, because that can reset other values and stop the CPU. Then compare again.
+5. **On `insufficient evidence`** something could not be read or was not told, and the next lines say what. When the marker is equal and only the length is not known, this is no sign of an old project. Generated code refuses to write there as well, because it asks for the length before each write. Only S7-300 CPUs are recorded telling it.
+
+In a script, **name each data block that programs write with `--block`:** when one has no marker in the project any more, that is an error there, with exit code 3. Without `--block` it is only named in the output. Stop on every exit code but 0. One mismatch gives 1, also when another data block could not be read, so a script that tries again after 4 or 5 does not pass over it. This one shows what was found, and ends with the same code:
+
+```bash
+code=0
+s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1 --block Drive --format json > marker.json || code=$?
+jq -r '(.target | tostring), (.result.blocks[] | [.block, .verdict, .marker, .length] | @tsv)' marker.json || true
+if [ "$code" -ne 0 ]; then
+  echo "start no program that writes" >&2
+  exit "$code"
+fi
+# Only from here on: start the programs that write.
+```
+
+To try it without a PLC, use the simulated controller of `serve`. It tells the length only when the manifest has the family S7-300.
+
+This is about the moment of the read, so do it after each download. It does not replace the check that generated code makes before each write, and it does not show that older programs are stopped. Why, and what Siemens says: [ADR 0004 of go-s7comm](https://github.com/otfabric/go-s7comm/blob/main/docs/adr/0004-writes-from-generated-code.md).
 
 ---
 
@@ -676,7 +708,8 @@ s7commctl serve --project e2e/testdata/drive/Drive.xml --manifest e2e/testdata/d
 ```
 not in the simulated controller: Recipe: no offsets (optimized): optimized access: the controller arranges the members
 listening on 127.0.0.1:1102: a simulated controller with 1 of the 2 data block(s) of the project. NOT ALL of the project is there, see stderr. It is no PLC and not PLCSIM, and runs no PLC program
-2027-01-01T12:19:45.963946Z FaultBegan at 3.833µs "not now": refuse
+2027-01-01T12:19:45.963938Z ClockStarted at 0s: the clock runs from zero on
+2027-01-01T12:19:45.963946Z FaultBegan at 0s "not now": refuse
 2027-01-01T12:19:46.028569Z ConnectionOpened #2 127.0.0.1:57326
 2027-01-01T12:19:46.028921Z FaultHappened #2 at 65.315166ms "not now": refuse
 2027-01-01T12:19:46.029046Z ConnectionClosed #2 127.0.0.1:57326: cotp: peer disconnected: EOF
@@ -723,6 +756,8 @@ What the scenario did, from that output. A fault that never happened tests nothi
 ```bash
 jq -r 'select(.event == "FaultHappened") | [.elapsed, .fault, .reason] | @tsv' serve.jsonl
 ```
+
+The scenario begins after the port is open and before the first line is written. A test that waits for a time of the scenario counts from the `timestamp` of that line: [what it can rely on](docs/commands.md#the-time-zero-of-a-scenario).
 
 For clients on other machines, name them. This keeps out mistakes and no attacker:
 

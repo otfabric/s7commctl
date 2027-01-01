@@ -61,6 +61,9 @@ type fakePLC struct {
 	// dropAfterReads closes the connection once it has answered this many
 	// Read Var requests (0: never), as a PLC that goes away does.
 	dropAfterReads int
+	// dropAfterAnswers is the same for the requests of every kind after Setup
+	// Communication, on each connection.
+	dropAfterAnswers int
 	// slowAnswer, when positive, is how long the PLC takes to answer request
 	// number slowRequest after Setup Communication on each connection (0 or 1:
 	// the first), as a busy PLC does; the others are answered at once. A
@@ -71,6 +74,17 @@ type fakePLC struct {
 	// Communication on each connection: connecting takes that long.
 	slowSetup time.Duration
 
+	// onRequest, when not nil, is called with the number of each request on all connections
+	// together, Setup Communication too, after the PLC has done what it asks for and before the
+	// answer. When it returns false there is no answer.
+	onRequest func(n int) bool
+	// hangUpAt is the number of the request, as onRequest has it, in place of whose answer the
+	// PLC ends the connection. It needs an onRequest. 0 is none.
+	hangUpAt int
+	// mangle, when not nil, changes the S7 message of the answer to a request with that number,
+	// after the PLC has done what it asks for. It needs an onRequest.
+	mangle func(n int, resp []byte) []byte
+
 	done     chan struct{} // closed by stop
 	stopOnce sync.Once
 
@@ -79,6 +93,7 @@ type fakePLC struct {
 	writes      []fakeWrite
 	dials       int
 	reads       int
+	requests    int
 	slowAnswers int // answers sent after a slowAnswer wait
 }
 
@@ -260,6 +275,21 @@ func (p *fakePLC) serve(conn net.Conn) {
 			requests++
 			slow = p.slowAnswer > 0 && requests == max(p.slowRequest, 1)
 		}
+		if p.onRequest != nil {
+			p.mu.Lock()
+			p.requests++
+			n := p.requests
+			p.mu.Unlock()
+			if !p.onRequest(n) {
+				continue
+			}
+			if n == p.hangUpAt {
+				return
+			}
+			if p.mangle != nil {
+				resp = p.mangle(n, resp)
+			}
+		}
 		if slow && !p.waitSlowAnswer() {
 			return
 		}
@@ -270,6 +300,9 @@ func (p *fakePLC) serve(conn net.Conn) {
 			p.mu.Lock()
 			p.slowAnswers++
 			p.mu.Unlock()
+		}
+		if p.dropAfterAnswers > 0 && requests >= p.dropAfterAnswers {
+			return
 		}
 		if p.dropAfterReads > 0 && !h.ROSCTR.IsUserdata() && param[0] == wire.FuncReadVar {
 			p.mu.Lock()
