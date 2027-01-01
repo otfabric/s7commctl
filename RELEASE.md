@@ -2,7 +2,7 @@
 
 ## v0.17.0
 
-**Status:** draft
+**Date:** 2027-01-01
 **Previous release:** v0.16.0
 
 A simulated controller from a TIA Portal project: `serve`, to test a client without a PLC. Built on go-s7comm v0.31.0 (was v0.30.0; go-s7comm RELEASE.md, v0.31.0).
