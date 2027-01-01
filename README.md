@@ -21,6 +21,8 @@ irm https://get.otfabric.io/s7commctl.ps1 | iex
 
 Linux (amd64, arm64, armv7), macOS (Intel, Apple silicon) and Windows (amd64, arm64). The installer verifies the release's SHA-256 checksum, installs per user without `sudo` (`~/.local/bin`, Windows `%LOCALAPPDATA%\OTFabric\bin`), and upgrades in place when run again. Pin a version with `OTF_VERSION=x.y.z`; for CI, containers and device images use `OTF_UNMANAGED_INSTALL=<dir>`; all options: [otfabric/install](https://github.com/otfabric/install#options). For offline machines, the archives and checksums are on [Releases](https://github.com/otfabric/s7commctl/releases).
 
+The container image `ghcr.io/otfabric/s7commctl` for Linux on amd64 and arm64, from v0.18.0 on, is made for `serve` in tests: [docs/container.md](docs/container.md). What is tested where: [Notes and limitations](#notes-and-limitations).
+
 ### Shell completion
 
 Enum flags (e.g. `--area`, `--format`, `--type`, `--confirm`, `--profile`) complete with their allowed values, `pcap-decode --file` with `.pcap` files.
@@ -118,6 +120,9 @@ For an introduction to S7comm concepts and how the CLI maps onto them, see **[PR
 - internal/app/validate: input validation and typed parsing
 - internal/app/output: renderers for json/table/text/hex output
 - internal/app/plcproject: opens and compares the exports of a TIA Portal project
+- e2e: tests with the built binary
+- interop: clients of others against `serve` in the container image
+- packaging: the container image and its test
 - main.go: CLI entrypoint
 - go.mod: tool module with dependency on `otfabric/go-s7comm`
 
@@ -414,7 +419,7 @@ s7commctl list db --ip 192.168.1.10 --format json
 
 The top-level `blocks` command is an alias for `list blocks` (same behavior).
 
-With `--format json`, list blocks and diagnostic print a structured error envelope (`target`, `request`, `error` with `code` and `message`) to stdout on failure.
+With `--format json`, list blocks and diagnostic print a structured error envelope (`target`, `request`, `error` with `code` and `message`) to stdout on failure. Diagnostic adds `known` when it could read the CPU state or the protection level and not the buffer.
 
 ### 10. Block metadata and upload
 
@@ -435,11 +440,15 @@ Includes:
 - protection level
 - diagnostic buffer
 
+A PLC can refuse one of them and answer the others. What is known is printed, and what is not has its reason. Without the diagnostic buffer the command fails, and prints the other two before the error.
+
 ### 12. Fingerprint
 
 ```bash
 s7commctl fingerprint --ip 192.168.1.10 --format json
 ```
+
+`Write likely` (`write_likely_allowed` in JSON) is concluded from the protection level of the CPU, and is no when the CPU refuses a read as not allowed. It does not consider PUT/GET permission, optimized access or write-protected data blocks, and no write is tried ([docs/commands.md](docs/commands.md#s7commctl-fingerprint)).
 
 ### 13. Record periodic reads
 
@@ -521,13 +530,15 @@ speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a floa
 **Code that writes** is experimental too, was tried with simulators only, and is not for production. It is no safety function and replaces no interlock in the PLC. `generate go` writes to no PLC; it decides what a program could write:
 
 1. The data block is in an export in XML, belongs to no safety program, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
-2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal, load the block and export it again. Do so after each change of the block or of who may write to it.
+2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal and export the block again. Do so after each change of the block or of who may write to it. **Then somebody has to check that they are in the controller,** because a download can keep the old ones:
+   - Before the download, stop every older program that can write. A new marker in the project does not stop it, only one in the controller does.
+   - After the download, read the marker in the controller and compare it with the one of the project. Start programs that can write only when all five values are equal. [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller) has the two commands, and what to do when they are not.
 3. `s7commctl generate go ./export --manifest plant.json --writable Drive.Setpoint --output plc/plc.go` names each value to write, one by one. A value that the project forbids is an error, and there is no code. No flag gets around that.
 4. The program permits each write in a function of its own, and the code compares the length and the marker of the block with those in the PLC before it. What that shows and what it cannot is in go-s7comm's [API.md](https://github.com/otfabric/go-s7comm/blob/main/API.md#writes-from-generated-code).
 
 ### 19. A simulated controller, to test a client without a PLC
 
-`serve` makes a simulated controller from the same exports. It has their data blocks with standard access, start values and tag areas, and clients of classic S7comm can connect to it. Two were tried: go-s7comm, which `s7commctl read` and generated code use, in the end-to-end tests of this repository; and python-snap7, by hand, which read changing values and wrote one.
+`serve` makes a simulated controller from the same exports. It has their data blocks with standard access, start values and tag areas, and clients of classic S7comm can connect to it. Three are tested in CI: go-s7comm, which `s7commctl read` and generated code use; and python-snap7 and Snap7, which others wrote. Those two read changing values that belong together, write one, get a write refused, and go on after an ended connection. python-snap7 has nothing of the library Snap7 in it, but its API follows it, so the two are not fully independent of each other.
 
 **It is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. A client that works with it fits the export. That is no evidence that it works with a real controller.
 
@@ -583,7 +594,8 @@ s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 -
 - **Writes need no `--dangerous` here.** That flag protects a controller, and `serve` connects to none: a write of a client changes the memory of this command. A data block that is write-protected as a whole, such as `READ_ONLY`, refuses it; what the project says of single members holds only for generated code. A write that works here is no evidence that a real controller accepts it, or that it is safe.
 - **Generated code that writes** compares the length of the data block first. Only S7-300 CPUs are recorded telling it, so only the simulated S7-300 does. With the other families such a write is refused, and nothing is sent.
 - **In a CI job** take the address from the first line of the `serve` that the job started: EXAMPLES.md has [a script](EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports). `s7commctl serve --check` only waits until something accepts a TCP connection, for example as a health check, and does not know who that is.
-- **The end.** Ctrl-C or SIGTERM ends `serve` with exit 0. When something hangs, such as a stdout that nobody reads, it ends within 9 seconds all the same, and then with exit 10.
+- **In a container,** there is [an image](docs/container.md) with a health check, and the address that it sees of a client is often one of Docker.
+- **The end.** Ctrl-C or SIGTERM ends `serve` with exit 0, and on Windows Ctrl-C or Ctrl-Break. There `taskkill` needs `/F` for a process without a window, and that ends it at once ([docs/commands.md](docs/commands.md#the-end-of-serve-on-windows)). When something hangs, such as a stdout that nobody reads, it ends within 9 seconds all the same, and then with exit 10.
 - It has no passwords, no protection levels, no TLS and no S7commPlus.
 
 `serve` is experimental: its output and the format of a scenario can change in a minor release.
@@ -640,7 +652,7 @@ s7commctl identify
 - Interactive confirmation is required unless `--force` is set; the prompt names the target, the address and the value
 - `--type bool` writes one bit and requires `--bit`; `--type string` reads the STRING's declared maximum first and refuses a longer value, and so does `--type wstring`
 - Text the PLC supplies (CPU type, order number, module name, firmware) is printed with non-printable characters escaped as `\xNN` in text, table and `--quiet` output, so the output shows them rather than passing them on; JSON escapes them as JSON does
-- `fingerprint` and `diagnostic` report a protection level they could not read as unknown (`null` in JSON, with `protection_error`), never as "No Protection"
+- `fingerprint` and `diagnostic` report a protection level they could not read as unknown (`null` in JSON, with `protection_error`), never as "No Protection". "No Protection" is the level of the CPU, and does not say that a write is allowed
 - `sniff`, `replay` and `serve` listen on 127.0.0.1 unless `--listen` names another address; `serve` then also needs to know who may connect
 - Limits and the listeners: [SECURITY.md](SECURITY.md)
 
@@ -669,10 +681,10 @@ Note: low-level protocol codec coverage is primarily maintained in the `otfabric
 
 Every pull request runs `.github/workflows/pr.yml`, which calls:
 
-- `ci.yml`, unless the change is documentation only: the organisation's shared `go-ci.yml` (lint, static analysis, tests with the race detector on Go 1.26 and 1.27, a total coverage gate, fuzzing, govulncheck) a per-package coverage floor (`make coverage-pkg-check`) and the end-to-end tests (`make e2e`)
+- `ci.yml`, unless the change is documentation only: the organisation's shared `go-ci.yml` (lint, static analysis, tests with the race detector on Go 1.26 and 1.27, a total coverage gate, fuzzing, govulncheck) a per-package coverage floor (`make coverage-pkg-check`) and the end-to-end tests (`make e2e`); the unit and end-to-end tests on Windows, with `s7commctl.exe`; and the container image on amd64 and arm64: what it promises (`make image-test`), python-snap7 and Snap7 as clients of `serve` in it (`make interop`), and a scan for vulnerabilities. It publishes nothing
 - `docs.yml`: docsync (the documents against the code) and the engineering policy check
 
-and gates them in one required check. `docs.yml` also runs on every push to `main`. `make check` runs the same checks locally. Releases are built by `release.yml` (the shared `go-binary-release.yml`).
+and gates them in one required check. `docs.yml` also runs on every push to `main`. `make check` runs the same checks locally. The image and its clients need Docker and are not in `make check`. Releases are built by `release.yml` (the shared `go-binary-release.yml`), which then builds the container image from the binaries of the release, tests and scans it on both platforms, attests it, and gives it its tag last.
 
 ## Output schema conventions (JSON)
 
@@ -688,6 +700,7 @@ Commands that operate on a single target use a consistent envelope when `--forma
 
 - Some PLC families expose different SZL field layouts; identify/fingerprint values can vary by model/firmware.
 - Block upload behavior is dependent on PLC capabilities and protection levels.
+- **Tested platforms.** CI runs the tests on Linux (amd64) and Windows (amd64, arm64), and the container image on Linux (amd64, arm64). The binaries for macOS and for Linux on armv7 are built and not tested there. v0.17.0 and older were built for Windows too, and were not tested on it.
 - Replay is a scaffold framework for deterministic test workflows and is not a full PLC simulator.
 - `serve` simulates the memory of a controller and no controller: no PLC program and no timing. Block lengths, block lists and the CPU state are there only for a CPU family that go-s7comm has a recording of. All else is the same for each family and is no evidence for a real one. It was compared with no physical controller.
 

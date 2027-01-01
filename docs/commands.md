@@ -120,6 +120,8 @@ No flags.
 
 Read diagnostic buffer from S7 device
 
+It reads the CPU state and the protection level too. A PLC can refuse one of the three and answer the others. What is known is printed, and what is not is `unknown` with the reason. Only without the diagnostic buffer the command fails, with the exit code of that; then the state and the level are printed before the error, when one of them is known. With `--quiet` it prints the state alone, and why it is not known on stderr; with `--format json` a failure is the same JSON as without `--quiet`.
+
 | Flag | Type | Meaning |
 |---|---|---|
 | `--auto-rack-slot` | bool | Auto-detect rack/slot [env: S7COMMCTL_AUTO_RACK_SLOT] |
@@ -163,6 +165,13 @@ Discover S7 devices on a network
 ## `s7commctl fingerprint`
 
 Fingerprint an S7 device
+
+**`Write likely`,** and `write_likely_allowed` in JSON, is concluded from the protection level that the CPU tells (SZL `0x0232`): yes for "No Protection". It is no all the same when the CPU answers one read, of MB0, with the error that this is not allowed. A read that fails for another reason, such as an area that is not there or no answer in time, changes nothing. It leaves out:
+
+- whether PUT/GET access is permitted, which S7-1200 and S7-1500 need for classic S7comm. A CPU that answers the read can still refuse a write;
+- whether the data block that you want to write is optimized, write-protected or there at all.
+
+No write is tried. A yes is no permission and no promise.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -220,7 +229,11 @@ Show the start values of the layout marker of a data block
 
 `s7commctl generate marker PATH...`
 
-The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them. Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
+The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them, and does not look into a controller.
+
+**A download can keep the old marker in the controller,** and then an older program that can write still finds the marker that it was made with, and writes. So stop such programs before the download. After it, compare these values with what `read --area DB --type dword` gives for the last 20 bytes of the block, and start programs that can write only when all five are equal: [the steps](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
+
+Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -553,15 +566,16 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 - `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. Without a scenario nothing changes by itself.
 - **The time zero** of a scenario is when the simulated controller is made, directly before it listens, and again each simulated restart. That is near to the line `Listening` and not exactly then: a test must not need an exact start.
 - **Generated code that writes** compares the length of the data block first, which only a simulated S7-300 tells. With the other families, and without a manifest, such a write is refused and nothing is sent. Other writes work.
-- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds.
+- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds. An empty one is an error: it comes from a variable that is not set.
 - **On an address that is not a loopback address** it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. It takes single IPv4 and IPv6 addresses and no networks. A link-local address needs the network interface of this machine with it, such as `fe80::1%eth0`. Classic S7comm has no authentication, and an IP address is only what the network says.
 - **Who gets in can write.** The simulated controller refuses a write only to a data block that is write-protected as a whole. What the project says of single members, such as `ReadOnly` or `ExternalWritable`, is checked by generated code before it writes, and another client can write there. All this changes the memory of this command and no PLC, so there is no `--dangerous`.
-- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
-- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes while it still reads the project ends it after that, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped: at most 1024 lines and 8 MiB wait. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
+- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes before it listens, such as while it looks up a name or reads the project, ends it at once with 0, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- **On Windows** there are no signals between programs, so `taskkill` without `/F` ends it only when it has a window of its own ([what ends it there](#the-end-of-serve-on-windows)).
 - It ends by itself with 10 when stdout takes nothing any more, also when its reader goes away, or when the scenario cannot go on.
-- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
+- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, 4 when nothing does, and 2 for an address or port that cannot be. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
 - A flag that would do nothing is an error (exit 2): an empty one, `--timeout` without `--check`, and others with it.
-- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted and never happens.
+- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted, and it happens: a client that asks for that area gets the fault, in place of the code `0x0A` for an area that is not there, and it counts for `after` and `times`.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -575,6 +589,22 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 | `--scenario` | string | Path to a JSON file: what the values do over time, and what goes wrong |
 | `--timeout` | int | How long --check waits, in milliseconds [env: S7COMMCTL_TIMEOUT] (default 5000) |
 | `--zero-unknown` | bool | Take zero for each start value that is not understood, and print it |
+
+### The end of serve on Windows
+
+Tested in CI with `s7commctl.exe` on Windows Server 2025 (amd64) and Windows 11 (arm64):
+
+| What is done | What happens | Exit code |
+|---|---|---|
+| Ctrl-C or Ctrl-Break in its console, or sent by a program | It ends in order, as after SIGTERM elsewhere | 0 |
+| `taskkill /PID` when it has a console window of its own, which is as closing the window | It ends in order | 0 |
+| `taskkill /PID` when it has none, such as a process that a script or a service started | Windows refuses, and it goes on | |
+| `taskkill /F /PID`, which is as `Stop-Process` and the Task Manager | It is gone at once. Nothing is left running, and the last lines can be missing | 1 |
+| stdout takes nothing any more, or its reader goes away | It ends | 10 |
+
+- **A program that wants the exit code 0** starts it in a process group of its own (`CREATE_NEW_PROCESS_GROUP`) and sends Ctrl-Break with `GenerateConsoleCtrlEvent`. Windows sends Ctrl-C only to all processes of a console. Without that, `taskkill /F` does no harm: `serve` writes no file, and only the memory of the simulated controller is lost.
+- **After closing the window** Windows waits about 5 seconds, as Microsoft documents it, and then ends a process itself. That is less than the 9 seconds that `serve` can need when something hangs. This case was not tested.
+- **A start with a stderr that another process is blocked on** hangs before `serve` begins. Windows does one thing at a time with a pipe, and a program written in Go looks at its stderr first.
 
 ## `s7commctl sniff`
 

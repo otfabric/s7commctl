@@ -190,6 +190,7 @@ func FormatBlocks(blocks []model.BlockInfo, format string) string {
 
 // FingerprintView is the CLI view of a device fingerprint. Uses WriteLikelyAllowed and UploadProbeOK
 // instead of library naming to reflect inferred semantics (not direct capability probes).
+// WriteLikelyAllowed is that the CPU has no protection level, and nothing else: see [writeLikelyNote].
 // ProtectionError is set, and Protection empty, when the protection level could
 // not be read: the level is unknown.
 type FingerprintView struct {
@@ -240,6 +241,11 @@ func FingerprintResultMap(view *FingerprintView) map[string]any {
 	}
 }
 
+// writeLikelyNote is under the table, since "No Protection" alone promises more than is known.
+const writeLikelyNote = `Write likely is concluded from the protection level of the CPU, and is no when it refuses a read.
+Not looked at: whether PUT/GET access is permitted, whether a data block is optimized or write-protected. No write was tried.
+`
+
 func FormatFingerprint(view *FingerprintView, format string) string {
 	if view == nil {
 		return "null"
@@ -258,12 +264,18 @@ func FormatFingerprint(view *FingerprintView, format string) string {
 		writeRow(&sb, "Order Number", view.OrderNumber)
 		writeRow(&sb, "Firmware", view.FirmwareVer)
 		writeRow(&sb, "PDU Size", fmt.Sprintf("%d", view.PDUSize))
-		protection := view.Protection
-		if view.ProtectionError != "" {
-			protection = "unknown"
+		protection, write := view.Protection, "no"
+		switch {
+		case view.ProtectionError != "":
+			protection, write = "unknown", "unknown"
+		case view.WriteLikelyAllowed:
+			write = "yes, by the protection level"
+		case view.Protection == model.ProtectionNone.String():
+			write = "no, since a read was refused"
 		}
 		writeRow(&sb, "Protection", protection)
-		sb.WriteString("└─────────────────┴───────────────────────────────┘\n")
+		writeRow(&sb, "Write likely", write)
+		sb.WriteString("└─────────────────┴───────────────────────────────┘\n" + writeLikelyNote)
 		return sb.String()
 	default:
 		return fmt.Sprintf("CPU: %s, PDU: %d\n", Printable(view.CPUType), view.PDUSize)

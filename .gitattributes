@@ -1,0 +1,2 @@
+# The same bytes on each platform: the tests compare files, and offsets count bytes.
+* -text

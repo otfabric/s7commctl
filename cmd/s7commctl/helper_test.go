@@ -11,12 +11,20 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
+
+// noSuchFile is how this system says that a file does not exist.
+func noSuchFile(t *testing.T) string {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(t.TempDir(), "none"))
+	return errors.Unwrap(err).Error()
+}
 
 // cliResult is the outcome of one in-process invocation.
 type cliResult struct {

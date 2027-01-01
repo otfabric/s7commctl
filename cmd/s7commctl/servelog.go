@@ -24,6 +24,10 @@ import (
 // serveWaiting is how many lines wait for stdout before others are dropped.
 const serveWaiting = 1024
 
+// serveWaitingBytes is how long those lines are together at most. Each line about a fault has
+// its name, and a scenario can have one of almost 1 MiB.
+const serveWaitingBytes = 8 << 20
+
 // serveLog prints what happens in serve. A connection and the twin never wait for stdout:
 // when that is slow, lines are dropped and counted.
 type serveLog struct {
@@ -31,7 +35,8 @@ type serveLog struct {
 	cancel  context.CancelCauseFunc // ends serve; with an *ExitError, that is how it ends
 	waiting chan string
 	ending  chan struct{}
-	ended   chan error // the first error of stdout, or nil
+	ended   chan error   // the first error of stdout, or nil
+	bytes   atomic.Int64 // of the lines that wait
 
 	// Each line is one of these in the end, or it is not written yet.
 	full, taken, written, failed atomic.Uint64
@@ -51,12 +56,18 @@ func (l *serveLog) line(e fmt.Stringer) string {
 }
 
 func (l *serveLog) add(e fmt.Stringer) {
-	select {
-	case l.waiting <- l.line(e):
-		l.taken.Add(1)
-	default:
-		l.full.Add(1)
+	line := l.line(e)
+	size := int64(len(line))
+	if l.bytes.Add(size) <= serveWaitingBytes {
+		select {
+		case l.waiting <- line:
+			l.taken.Add(1)
+			return
+		default:
+		}
 	}
+	l.bytes.Add(-size)
+	l.full.Add(1)
 }
 
 // start writes first, also when something happened before, and then the lines until end is
@@ -80,14 +91,18 @@ func (l *serveLog) write(w io.Writer, first string) {
 		}
 		l.failed.Add(1)
 	}
+	waited := func(line string) {
+		put(line)
+		l.bytes.Add(-int64(len(line)))
+	}
 	put(first)
 	for {
 		select {
 		case line := <-l.waiting:
-			put(line)
+			waited(line)
 		case <-l.ending:
 			for len(l.waiting) > 0 { // nothing else takes one
-				put(<-l.waiting)
+				waited(<-l.waiting)
 			}
 			l.ended <- failed
 			return
@@ -320,7 +335,7 @@ func (l *serveLog) request(e server.RequestEvent) {
 		r.Function = fmt.Sprintf("user data group %d function %d", e.Group, e.Subfunction)
 	}
 	switch e.Outcome {
-	case server.OutcomeItemRefused:
+	case server.OutcomeItemRefused, server.OutcomeItemLate: // late is of a hook, and serve has none yet
 		r.Event, r.Address, r.Size, r.Reason = "ItemRefused", itemAddress(e.Item), e.Item.Size, fmt.Sprintf("0x%02X %s", e.Code, wire.ItemReturnCodeString(e.Code))
 	case server.OutcomeNotServed, server.OutcomeMalformed, server.OutcomeTooLarge, server.OutcomeNoData:
 		r.Event, r.Reason = "RequestRefused", e.Outcome.String()

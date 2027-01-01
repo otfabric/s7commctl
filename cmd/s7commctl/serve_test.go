@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/model"
+	"github.com/otfabric/go-s7comm/project"
 	"github.com/otfabric/go-s7comm/server"
 	"github.com/otfabric/go-s7comm/twin"
 	"github.com/otfabric/go-s7comm/wire"
@@ -183,6 +185,32 @@ func TestServeScenario(t *testing.T) {
 	}
 	events, err := s.stop()
 	if err != nil || !strings.Contains(events, `"event":"FaultHappened","connection":1,`) || !strings.Contains(events, `"fault":"busy"`) || strings.Contains(events, "ItemRefused") {
+		t.Errorf("%v\n%s", err, events)
+	}
+}
+
+// A fault for an area that the project does not have happens to a client that asks for it, in
+// place of the answer that there is no such area, and counts.
+func TestServeFaultOfMissingArea(t *testing.T) {
+	c := tank(t, tankBlock)
+	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,
+		"faults":[{"name":"no markers","kind":"refuse","code":"0x03","areas":["M"],"times":1}]}`}), "s.json")
+	s := startServe(t, c)
+	if areas := field(t, s.first, "areas").([]any); len(areas) != 1 || areas[0] != "I" {
+		t.Fatalf("areas %v", areas)
+	}
+	plc, err := s.connect(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []byte{0x03, 0x0A} {
+		r, err := plc.ReadArea(t.Context(), model.Address{Area: model.AreaMerkers, Start: 0, Size: 1})
+		if err != nil || r.ReturnCode != want {
+			t.Errorf("read %d: %v, %+v, want 0x%02X", i+1, err, r, want)
+		}
+	}
+	events, err := s.stop()
+	if err != nil || strings.Count(events, `"event":"FaultHappened"`) != 1 || strings.Count(events, `"event":"ItemRefused"`) != 1 {
 		t.Errorf("%v\n%s", err, events)
 	}
 }
@@ -391,7 +419,7 @@ func TestServeErrors(t *testing.T) {
 		"no project":        {2, "--project is required", nil},
 		"an argument":       {2, "unknown command", []string{dir}},
 		"a format":          {2, "text or jsonl", append(from, "--format", "table")},
-		"no such project":   {3, "no such", []string{"--project", dir + "x"}},
+		"no such project":   {3, noSuchFile(t), []string{"--project", dir + "x"}},
 		"no such scenario":  {3, "--scenario: ", append(from, "--scenario", files+"x")},
 		"no file":           {3, "is not a regular file", append(from, "--scenario", files)},
 		"no scenario":       {3, "bad.json: twin: scenario", append(from, "--scenario", filepath.Join(files, "bad.json"))},
@@ -410,12 +438,16 @@ func TestServeErrors(t *testing.T) {
 		"an empty manifest": {2, "--manifest is empty", []string{"--project", dir, "--manifest", ""}},
 		"an empty scenario": {2, "--scenario is empty", append(from, "--scenario", "")},
 		"a timeout":         {2, "--timeout is how long --check waits", append(from, "--timeout", "100")},
+		"an empty address":  {2, "--listen is empty", append(from, "--listen", "", "--insecure-allow-any-client")},
 		"a taken port":      {4, "listen failed", append(from, "--listen", taken.Addr().String(), "--scenario", filepath.Join(files, "empty.json"))},
 
 		"check, no address":     {2, "--listen", []string{"--check", "--listen", "x"}},
 		"check, a project":      {2, "--check does nothing with --project", []string{"--check", "--project", dir}},
 		"check, zeros":          {2, "--check does nothing with --zero-unknown", []string{"--check", "--zero-unknown"}},
 		"check, no port":        {2, "needs the port", []string{"--check", "--listen", "127.0.0.1:0"}},
+		"check, port 00":        {2, "needs the port", []string{"--check", "--listen", "127.0.0.1:00"}},
+		"check, no such port":   {2, "invalid port", []string{"--check", "--listen", "127.0.0.1:65536"}},
+		"check, empty address":  {2, "--listen is empty", []string{"--check", "--listen", ""}},
 		"check, no time":        {2, "needs a --timeout above 0", []string{"--check", "--timeout", "0"}},
 		"check, nobody":         {4, "nothing accepts connections at 127.0.0.1:1 within 100ms", []string{"--check", "--listen", "0.0.0.0:1", "--timeout", "100"}},
 		"check, nobody, IPv6":   {4, "[::1]:1", []string{"--check", "--listen", "[::]:1", "--timeout", "1"}},
@@ -517,11 +549,13 @@ func TestServeBlockedStderr(t *testing.T) {
 		t.Errorf("%v after %v\n%s", err, time.Since(stop), events)
 	}
 
-	// A start that is refused waits for its list to be read until a signal comes, and longer
-	// than the end of one that served.
+	// A start that is refused waits longer for its list to be read than the end of one that
+	// served. A signal ends that, and so does time: nobody has to come.
 	c.project = []string{projectDir(t, map[string]string{"Tank.db": strings.Replace(tankBlock, "20.0", "nonsense", 1)})}
 	c.Scenario = ""
 	ctx, cancel = context.WithCancel(t.Context())
+	alone := make(chan error, 1)
+	go func() { alone <- serve(t.Context(), c, true, io.Discard, blocked) }()
 	go func() { done <- serve(ctx, c, true, io.Discard, blocked) }()
 	select {
 	case err := <-done:
@@ -531,6 +565,102 @@ func TestServeBlockedStderr(t *testing.T) {
 	cancel()
 	if err := <-done; exitCode(err) != 3 {
 		t.Error(err)
+	}
+	select {
+	case err := <-alone:
+		if exitCode(err) != 3 {
+			t.Error(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("a start that failed waits for a stderr that takes nothing")
+	}
+}
+
+// Every error of serve has a message that holds up nothing.
+func TestServeErrorsAreLate(t *testing.T) {
+	for _, args := range [][]string{{"--format", "x"}, {"--project", "x", "--listen", "x"}, {"--check", "--listen", "x"}, {"--timeout=bad"}, {"--nothing"}, {"x"}} {
+		err := runCLI(t, append([]string{"serve"}, args...)...).err
+		if _, ok := errors.AsType[*lateError](err); !ok || exitCode(err) != 2 {
+			t.Errorf("%v: %T, %v", args, err, err)
+		}
+	}
+}
+
+// A signal ends the start at once, whatever that waits for, and nothing listens afterwards.
+func TestServeInterruptedStart(t *testing.T) {
+	lookup, load, newOne := net.DefaultResolver, loadServed, newTwin
+	restore := func() { net.DefaultResolver, loadServed, newTwin = lookup, load, newOne }
+	t.Cleanup(restore)
+	for _, slow := range []string{"name", "project", "twin"} {
+		t.Run(slow, func(t *testing.T) {
+			restore()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			free, made := make(chan struct{}), make(chan *twin.Twin, 1)
+			leave := sync.OnceFunc(func() { close(free) })
+			defer leave()
+			wait := func() { cancel(); <-free }
+			c := tank(t, tankBlock)
+			switch slow {
+			case "name":
+				c.Listen = "plc.invalid:0"
+				net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+					wait()
+					return nil, io.EOF
+				}}
+			case "project":
+				loadServed = func(c serveConfig) (*servedProject, error) { wait(); return load(c) }
+			case "twin":
+				newTwin = func(p *project.Project, m *project.Manifest, o twin.Options) (*twin.Twin, error) {
+					wait()
+					t, err := newOne(p, m, o)
+					made <- t
+					return t, err
+				}
+			}
+			done := make(chan error, 1)
+			var stdout bytes.Buffer
+			go func() { done <- serve(ctx, c, false, &stdout, io.Discard) }()
+			select {
+			case err := <-done:
+				if err != nil || stdout.Len() > 0 {
+					t.Errorf("%v, %q", err, &stdout)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("it waits after the signal")
+			}
+			if slow != "twin" {
+				return
+			}
+			leave() // one that is ready too late is closed
+			late := <-made
+			for end := time.Now().Add(30 * time.Second); late.SetFault(twin.Fault{Name: "x", Kind: twin.FaultRefuse, Code: 3}) == nil; time.Sleep(time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the twin is not closed")
+				}
+			}
+		})
+	}
+}
+
+// A signal ends --check also when stdout takes nothing.
+func TestServeCheckBlockedStdout(t *testing.T) {
+	s := startServe(t, tank(t, tankBlock))
+	free := make(chan struct{})
+	defer close(free)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- checkServe(ctx, serveConfig{Listen: s.address, Timeout: 20_000}, false, writerFunc(func([]byte) (int, error) { cancel(); <-free; return 0, io.EOF }))
+	}()
+	select {
+	case err := <-done:
+		if exitCode(err) != 130 {
+			t.Error(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("it waits after the signal")
 	}
 }
 
@@ -588,7 +718,7 @@ func TestPrintError(t *testing.T) {
 		t.Errorf("%q", &b)
 	}
 	b.Reset()
-	if printError(t.Context(), &b, &lateError{errors.New("a\x1bb\nc")}); b.String() != "Error: a\\x1bb\nc\n" {
+	if printError(t.Context(), &b, &lateError{errors.Join(errors.New("a\x1bb"), errors.New("c"))}); b.String() != "Error: a\\x1bb\nc\n" {
 		t.Errorf("%q", &b)
 	}
 	free := make(chan struct{})
@@ -814,6 +944,35 @@ func TestServeOutput(t *testing.T) {
 	}
 }
 
+// The lines that wait are bounded in bytes too, and what does not fit is counted. A scenario
+// that fails then still ends serve: that needs no line.
+func TestServeOutputBytes(t *testing.T) {
+	l := newServeLog(true)
+	var cause error
+	l.cancel = func(err error) { cause = err }
+	e := twin.Event{Kind: twin.FaultHappened, Fault: strings.Repeat("x", 1<<20)}
+	for range 100 {
+		l.twin(e)
+	}
+	waiting := len(l.waiting)
+	if n := l.bytes.Load(); waiting < 2 || n > serveWaitingBytes || n < int64(waiting)<<20 {
+		t.Errorf("%d lines with %d bytes", waiting, n)
+	}
+	l.twin(twin.Event{Kind: twin.TaskFailed, Text: e.Fault, Err: io.EOF})
+	if exitCode(cause) != 10 || len(l.waiting) != waiting {
+		t.Errorf("%v, %d lines", cause, len(l.waiting))
+	}
+
+	var stdout, stderr bytes.Buffer
+	l.start(&stdout, &servedRecord{})
+	notes := newServeNotes(&stderr)
+	err := l.end(notes, 0, 0)
+	notes.end(nil)
+	if n := strings.Count(stdout.String(), "\n"); err != nil || n != 1+waiting || l.bytes.Load() != 0 || !strings.Contains(stderr.String(), fmt.Sprintf(": %d dropped, since stdout was too slow\n", 101-waiting)) {
+		t.Errorf("%v, %d lines, %d bytes, %q", err, n, l.bytes.Load(), &stderr)
+	}
+}
+
 // A scenario that stopped ends serve: the values would stand still without a word.
 func TestServeTaskFailed(t *testing.T) {
 	s, err := server.New(server.Config{})
@@ -847,6 +1006,11 @@ func TestServeEvents(t *testing.T) {
 		"ItemRefused #3 192.0.2.1:9 Write Var DB7.DBB4 (2 bytes): 0x03 access denied": func() { l.request(item(server.AreaDB, 4, 2, -1)) },
 		"ItemRefused #3 192.0.2.1:9 Write Var M4.5 (1 bytes): 0x03 access denied":     func() { l.request(item(server.AreaMerkers, 4, 1, 5)) },
 		"ItemRefused #3 192.0.2.1:9 Write Var T2 (2 bytes): 0x03 access denied":       func() { l.request(item(server.AreaTimers, 4, 2, -1)) },
+		"ItemRefused #3 192.0.2.1:9 Write Var DB7.DBB0 (1 bytes): 0x01 hardware fault": func() {
+			e := item(server.AreaDB, 0, 1, -1)
+			e.Outcome, e.Code = server.OutcomeItemLate, wire.RetCodeHWFault
+			l.request(e)
+		},
 		"ConnectionRefused 192.0.2.1:9 (4 connections): no\\x1b": func() {
 			l.connection(server.ConnectionEvent{State: server.ConnRefused, Count: 4, Peer: server.Peer{Remote: remote}, Err: errors.New("no\x1b")})
 		},

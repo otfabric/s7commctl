@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -101,11 +102,49 @@ func printError(ctx context.Context, w io.Writer, err error) {
 }
 
 // errorText is the text of an error for a terminal. It can have the name of a file, or text
-// of a file or a device, with control characters in it. Its own line ends stay.
+// of a file or a device, with control characters and line ends in it. Only the line ends
+// between joined errors stay, and those of the commands that cobra suggests.
 func errorText(err error) string {
-	lines := strings.Split(err.Error(), "\n")
-	for i, l := range lines {
-		lines[i] = output.Printable(l)
+	var inner []error
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		inner = []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		inner = e.Unwrap()
 	}
-	return strings.Join(lines, "\n")
+	rest := err.Error()
+	var text strings.Builder
+	for i, e := range inner {
+		if e == nil {
+			continue
+		}
+		before, after, ok := strings.Cut(rest, e.Error())
+		if !ok {
+			continue // it is not in the text
+		}
+		if i == 0 || before != "\n" { // which is between joined ones
+			before = output.Printable(before)
+		}
+		text.WriteString(before + errorText(e))
+		rest = after
+	}
+	rest, suggested := cutSuggestions(rest)
+	text.WriteString(output.Printable(rest) + suggested)
+	return text.String()
+}
+
+// cutSuggestions cuts the commands that cobra suggests from its error for an unknown one. The
+// name of a file can have the same text in it, so each line has to be a command.
+func cutSuggestions(text string) (before, suggested string) {
+	const title = "\n\nDid you mean this?\n"
+	before, suggested, ok := strings.Cut(text, title)
+	if !ok || !strings.HasPrefix(before, `unknown command "`) {
+		return text, ""
+	}
+	for line := range strings.Lines(suggested) {
+		if !slices.ContainsFunc(rootCmd.Commands(), func(c *cobra.Command) bool { return line == "\t"+c.Name()+"\n" }) {
+			return text, ""
+		}
+	}
+	return before, title + suggested
 }

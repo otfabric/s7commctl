@@ -14,8 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -174,11 +175,11 @@ func TestGenerate(t *testing.T) {
 }
 
 // From an export to a simulated controller whose values change, a program with generated code
-// that reads it, and the end by a signal.
+// that reads it, and the end by a signal, which is Ctrl-Break on Windows.
 func TestServe(t *testing.T) {
 	const dir = "testdata/drive"
 	from := []string{"serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json")}
-	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), append(from, "--scenario", filepath.Join(dir, "scenario.json"), "--listen", "127.0.0.1:0")...)
+	cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), append(from, "--scenario", filepath.Join(dir, "scenario.json"), "--listen", "127.0.0.1:0")...))
 	cmd.Env = append(os.Environ(), "S7COMMCTL_TIMEOUT=100") // of other commands too: no error here
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -211,7 +212,7 @@ func TestServe(t *testing.T) {
 		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, want)
 	}
 
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := askToEnd(cmd); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -241,7 +242,7 @@ func TestServe(t *testing.T) {
 // serveDrive is serve of the test data, at a free port.
 func serveDrive(stdout, stderr io.Writer) *exec.Cmd {
 	const dir = "testdata/drive"
-	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json"), "--listen", "127.0.0.1:0")
+	cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json"), "--listen", "127.0.0.1:0"))
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd
 }
@@ -257,30 +258,21 @@ func pipe(t *testing.T) (r, w *os.File) {
 	return r, w
 }
 
-// fill writes to a pipe until it takes nothing any more, and then until its reader is closed.
-func fill(w *os.File) {
-	var taken atomic.Int64
-	go func() {
-		for {
-			if _, err := w.Write([]byte{0}); err != nil { // one byte: with more, some room can be left
-				return
-			}
-			taken.Add(1)
-		}
-	}()
-	for before := int64(-1); before != taken.Load(); {
-		before = taken.Load()
-		time.Sleep(200 * time.Millisecond)
-	}
-}
-
 // listening reads the first line of serve, and returns the address.
 func listening(t *testing.T, r *os.File) string {
 	t.Helper()
-	if err := r.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		t.Fatal(err)
+	var line string
+	var err error
+	read := make(chan struct{})
+	go func() {
+		line, err = bufio.NewReader(r).ReadString('\n')
+		close(read)
+	}()
+	select { // and no deadline, which a pipe of Windows does not have
+	case <-read:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no line for 30 s")
 	}
-	line, err := bufio.NewReader(r).ReadString('\n')
 	address, _, ok := strings.Cut(strings.TrimPrefix(line, "listening on "), ": ")
 	if err != nil || !ok {
 		t.Fatalf("%q: %v", line, err)
@@ -318,7 +310,7 @@ func TestServeStdoutClosed(t *testing.T) {
 		_ = w.Close()
 		if later {
 			address := listening(t, r)
-			fill(errW)
+			fill(t, errW)
 			_ = r.Close()
 			conn, err := net.Dial("tcp", address) // which makes a line
 			if err != nil {
@@ -334,11 +326,76 @@ func TestServeStdoutClosed(t *testing.T) {
 	}
 }
 
+// The command of EXAMPLES.md that reads the marker after a download reads the data block, also
+// when the environment names another area.
+func TestMarkerAfterDownload(t *testing.T) {
+	text, err := os.ReadFile("../EXAMPLES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(string(text), "### After a download: is the new marker in the controller?")
+	_, command, _ = strings.Cut(command, "   s7commctl ")
+	command, _, _ = strings.Cut(command, "\n")
+	marker, code := run(t, "generate", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--block", "Drive")
+	values := regexp.MustCompile(`16#([0-9A-F]{8})`).FindAllStringSubmatch(marker, -1)
+	if code != 0 || len(values) != 5 || !strings.HasPrefix(command, "read --ip 192.168.0.1 ") {
+		t.Fatalf("%q, exit %d\n%s", command, code, marker)
+	}
+
+	r, w := pipe(t)
+	var said bytes.Buffer
+	cmd := serveDrive(w, &said)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ip, port, _ := strings.Cut(listening(t, r), ":")
+	args := strings.Fields(strings.Replace(command, "192.168.0.1", ip+" --port "+port, 1))
+	output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, args...)
+	if code != 0 {
+		t.Errorf("exit %d\n%s", code, output)
+	}
+	for _, v := range values {
+		if !strings.Contains(strings.ToUpper(output), v[1]) {
+			t.Errorf("no %s in\n%s", v[1], output)
+		}
+	}
+	if err := askToEnd(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, cmd); code != 0 {
+		t.Errorf("%v\n%s", cmd.ProcessState, &said)
+	}
+}
+
+// A stdout that takes nothing any more, with somebody who still holds it: serve cannot write
+// its last lines, and says so with the exit code.
+func TestServeStdoutBlocked(t *testing.T) {
+	r, w := pipe(t)
+	var said bytes.Buffer
+	cmd := serveDrive(w, &said)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	address := listening(t, r)
+	fill(t, w)
+	// An answer says that serve has the connection, and so a line for stdout.
+	ip, port, _ := strings.Cut(address, ":")
+	if output, code := run(t, "read", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "10", "--size", "4", "--strict-read"); code != 0 || !strings.Contains(output, "success") {
+		t.Errorf("read: exit %d\n%s", code, output)
+	}
+	if err := askToEnd(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, cmd); code != 10 || !strings.Contains(said.String(), "stdout does not take the last lines") {
+		t.Errorf("%v, want exit 10\n%s", cmd.ProcessState, &said)
+	}
+}
+
 // A stderr that takes nothing from the start on holds up neither the listener nor the end.
 func TestServeStderrBlocked(t *testing.T) {
 	r, w := pipe(t)
 	_, errW := pipe(t)
-	fill(errW)
+	fill(t, errW)
 	cmd := serveDrive(w, errW)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -350,7 +407,7 @@ func TestServeStderrBlocked(t *testing.T) {
 	} else {
 		_ = conn.Close()
 	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := askToEnd(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if code := ends(t, cmd); code != 0 {
@@ -380,17 +437,17 @@ func TestServeSignalBeforeListening(t *testing.T) {
 	// Before the process has its handler a signal ends it. Only then the test waits longer.
 	for wait := 50 * time.Millisecond; ; wait *= 2 {
 		var out, stderr bytes.Buffer
-		cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", file, "--manifest", manifest, "--listen", "127.0.0.1:0")
+		cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", file, "--manifest", manifest, "--listen", "127.0.0.1:0"))
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(wait)
-		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		if err := askToEnd(cmd); err != nil {
 			t.Fatalf("%v\n%s", err, &stderr)
 		}
 		_ = cmd.Wait()
-		if cmd.ProcessState.ExitCode() == -1 && wait < 2*time.Second {
+		if endedBySystem(cmd) && wait < 2*time.Second {
 			continue
 		}
 		if cmd.ProcessState.ExitCode() != 0 || out.Len() > 0 {
@@ -414,7 +471,7 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 	r, w := pipe(t)
 	var stderr bytes.Buffer
-	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", manifest, "--listen", "127.0.0.1:0")
+	cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", manifest, "--listen", "127.0.0.1:0"))
 	cmd.Stdout, cmd.Stderr = w, &stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -424,7 +481,7 @@ func TestServeGeneratedWrite(t *testing.T) {
 	if want := "write of the generated code: acknowledged, setpoint 1\n"; err != nil || string(out) != want {
 		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, want)
 	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := askToEnd(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if code := ends(t, cmd); code != 0 {
@@ -436,11 +493,14 @@ func TestServeGeneratedWrite(t *testing.T) {
 // gives to bash. "go" is one of the test, which reads from the address that the script gives it.
 // However the script ends, no serve is left.
 func TestServeScriptForCI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script is for a shell of Linux or macOS: README.md says what ends serve on Windows")
+	}
 	text, err := os.ReadFile("../EXAMPLES.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, script, _ := strings.Cut(string(text), "In a CI job, ")
+	_, script, _ := strings.Cut(string(text), "In a CI job on Linux or macOS, ")
 	_, script, _ = strings.Cut(script, "```bash\n")
 	script, _, ok := strings.Cut(script, "```\n")
 	if !ok || !strings.Contains(script, "s7commctl serve ") {
@@ -451,7 +511,7 @@ func TestServeScriptForCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4"
+		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4 --strict-read"
 		failing = "exit 7"
 		lasting = "while [ -e tested ]; do sleep 0.1; done"
 	)

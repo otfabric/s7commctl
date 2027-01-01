@@ -2,7 +2,7 @@
 
 The contract of `--format json` and `--format jsonl`. Field names and shapes are a public contract for scripts: a change is called out in RELEASE.md. Keys are snake_case, except in the frame events below. The values of `status` come from go-s7comm. Exit codes: [exitcodes.md](exitcodes.md).
 
-`S7COMMCTL_FORMAT` sets the default of `--format`. `--quiet` overrides the format on the commands that have it: it prints a bare value or nothing.
+`S7COMMCTL_FORMAT` sets the default of `--format`. `--quiet` overrides the format on the commands that have it: it prints a bare value or nothing. The `error` of `diagnostic` and `list blocks` is printed all the same.
 
 ## Envelope
 
@@ -14,6 +14,7 @@ Commands that talk to one PLC print one indented object on stdout:
 | `request` | What was asked for: the connection fields below plus the command's own |
 | `result` | The outcome, per command below. `scan read-ranges` has `summary` and `spans` instead |
 | `error` | Only from `diagnostic` and `list blocks` when they fail: `{"code": "runtime", "message": "..."}`, in place of `result`. The process still exits with the code of the failure |
+| `known` | Only beside `error`, from `diagnostic` when it could not read the diagnostic buffer: what it read besides that, [below](#diagnostic) |
 
 Other failures print a message on stderr and nothing on stdout. Exception: once connected, `read` prints its result for a failed read too and reports the outcome in `result.status`; with `--strict-read` it also exits non-zero.
 
@@ -59,11 +60,13 @@ Other failures print a message on stderr and nothing on stdout. Exception: once 
 
 ### `fingerprint`
 
-`result`: `cpu_type`, `order_number`, `firmware_ver`, `module_name` (string or null); `cpu_generation`, `accepted_tsap` (string); `protection` (string, or null when the protection level could not be read); `protection_error` (string: why it could not be read; null when it was read); `pdu_size`, `max_amq_calling`, `max_amq_called`, `detected_rack`, `detected_slot` (number); `supports_read`, `write_likely_allowed`, `supports_szl`, `upload_probe_ok`, `supports_pi` (boolean). `accepted_tsap` is the remote TSAP in decimal. `supports_szl` is true whenever the command got this far, and `supports_pi` is not probed and stays false. `write_likely_allowed` is true only when the protection level was read and is "No Protection"; an unknown level gives false.
+`result`: `cpu_type`, `order_number`, `firmware_ver`, `module_name` (string or null); `cpu_generation`, `accepted_tsap` (string); `protection` (string, or null when the protection level could not be read); `protection_error` (string: why it could not be read; null when it was read); `pdu_size`, `max_amq_calling`, `max_amq_called`, `detected_rack`, `detected_slot` (number); `supports_read`, `write_likely_allowed`, `supports_szl`, `upload_probe_ok`, `supports_pi` (boolean). `accepted_tsap` is the remote TSAP in decimal. `supports_szl` is true whenever the command got this far, and `supports_pi` is not probed and stays false. `supports_read` is whether one read, of MB0, was answered. `write_likely_allowed` is true only when the protection level was read and is "No Protection"; an unknown level gives false. It is false too when the CPU answered that read with the error that it is not allowed (item code `0x03`, or an error for the whole request such as `0x8104`, as without PUT/GET permission). `supports_read` can also be false because the CPU has no such address, or because no answer came: that says nothing about a write, and `write_likely_allowed` can be true then. **It is concluded from these and nothing else,** and no write is tried: PUT/GET permission, optimized access and write-protected data blocks are not considered, so it can be true where every write is refused.
 
 ### `diagnostic`
 
-`result`: `cpu_state` (string), `protection_level` (string, or null when it could not be read), `protection_error` (string: why the protection level could not be read; null when it was read), `diagnostic` with `total_count` and `entries`. An entry has `timestamp` and `description` (string or null), and `event_id`, `event_class` (the high nibble of the event ID, e.g. 4 for mode transitions), `priority` (priority class), `info1`, `info2` (numbers). `timestamp` is the entry's BCD time stamp as hex digits.
+`result`: `cpu_state` (string, `UNKNOWN` also when it could not be read), `cpu_state_error` (string: why the CPU state could not be read; null when it was read), `protection_level` (string, or null when it could not be read), `protection_error` (string: why the protection level could not be read; null when it was read), `diagnostic` with `total_count` and `entries`. An entry has `timestamp` and `description` (string or null), and `event_id`, `event_class` (the high nibble of the event ID, e.g. 4 for mode transitions), `priority` (priority class), `info1`, `info2` (numbers). `timestamp` is the entry's BCD time stamp as hex digits.
+
+When the diagnostic buffer cannot be read, there is an `error`, no `result`, and `known` with the same `cpu_state`, `cpu_state_error`, `protection_level` and `protection_error`. A failed connection gives an `error` alone, and so does an interrupt.
 
 ### `list blocks`, `blocks`
 
@@ -215,7 +218,7 @@ Each line on stderr about what is missing has the same `name` and `reason` as th
 
 | Text | Meaning |
 |---|---|
-| `dropped, since stdout was too slow` | 1024 lines were waiting already |
+| `dropped, since stdout was too slow` | 1024 lines or 8 MiB were waiting already |
 | `after an error of stdout` | The line that failed, and all after it |
 | `not written in time at the end` | They still waited one second after the end |
 | `dropped by the simulated controller` | Events of the scenario, of which too many came at once |

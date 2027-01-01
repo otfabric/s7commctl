@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +56,10 @@ const (
 	serveOutputEnd = time.Second
 	serveNotesEnd  = time.Second
 	serveErrorEnd  = time.Second
+
+	// serveListEnd is how long a start that failed waits for its list of what is wrong to be
+	// read, before serveNotesEnd. Nobody has to send a signal to end it.
+	serveListEnd = 3 * time.Second
 )
 
 var serveCmd = &cobra.Command{
@@ -62,7 +67,8 @@ var serveCmd = &cobra.Command{
 	Short: "Simulate a controller from a TIA Portal project, for tests of clients",
 	Long: `Run a simulated controller for development and tests. It is made from the files that TIA
 Portal exports: it has the data blocks with standard access, their start values and the areas
-of the PLC tags, and clients of classic S7comm can read and write them. A signal ends it.
+of the PLC tags, and clients of classic S7comm can read and write them. A signal ends it, and
+on Windows Ctrl-C or Ctrl-Break.
 
 IT IS A SIMULATOR AND NO PLC. It runs no PLC program, has no timing of a CPU, and is not
 PLCSIM. A client that works with it fits the export. That is no evidence that it works with a
@@ -98,11 +104,12 @@ another program has the port, serve fails and --check is content. It goes with -
   s7commctl serve --project Tank.db --manifest tank.json --scenario scenario.json
   s7commctl serve --project ./export --listen 192.0.2.10:1102 --allow-client 192.0.2.30
   s7commctl serve --check`,
-	Args: cobra.NoArgs,
+	Args: func(cmd *cobra.Command, args []string) error { return late(cobra.NoArgs(cmd, args)) },
 	RunE: runServe,
 }
 
 func init() {
+	serveCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return late(err) })
 	config.RegisterFlags(serveCmd, &serveConf)
 	config.LoadFromEnv(&serveConf)
 	f := serveCmd.Flags()
@@ -115,7 +122,19 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// Without this a write to a stdout that nobody reads any more ends the process at once,
 	// with the twin still there. Now it is an error, also for stderr and until the end.
 	signal.Ignore(syscall.SIGPIPE)
-	c := serveConf
+	return late(serveOrCheck(cmd, serveConf))
+}
+
+// late makes each error of serve a [lateError], also of a start that failed and of flags that
+// are wrong: stderr can be one that takes nothing.
+func late(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &lateError{err}
+}
+
+func serveOrCheck(cmd *cobra.Command, c serveConfig) error {
 	asJSON, err := lineFormat(c.Format)
 	if err != nil {
 		return err
@@ -124,7 +143,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return ExitUsage(err)
 	}
 	if c.Check {
-		return checkServe(cmd.Context(), c, asJSON)
+		return checkServe(cmd.Context(), c, asJSON, os.Stdout)
 	}
 	return serve(cmd.Context(), c, asJSON, os.Stdout, os.Stderr)
 }
@@ -141,6 +160,9 @@ func unusedFlags(given *pflag.FlagSet, check bool) (err error) {
 			err = errors.New("--timeout is how long --check waits, and does nothing without it")
 		case (f.Name == "scenario" || f.Name == "manifest") && f.Value.String() == "":
 			err = fmt.Errorf("--%s is empty: give a file, or leave the flag out", f.Name)
+		case f.Name == "listen" && f.Value.String() == "":
+			// It would be every address and any port, and comes from a variable that is not set.
+			err = errors.New("--listen is empty: give an address, or leave the flag out")
 		}
 	})
 	return err
@@ -168,7 +190,10 @@ func serve(ctx context.Context, c serveConfig, asJSON bool, stdout, stderr io.Wr
 		return ExitUsage(err)
 	}
 	// The address is resolved once, so that the one that is looked at is the one that is used.
-	address, err := net.ResolveTCPAddr("tcp", c.Listen)
+	address, err := unlessEnded(ctx, func() (*net.TCPAddr, error) { return net.ResolveTCPAddr("tcp", c.Listen) }, nil)
+	if errors.Is(err, errEnded) {
+		return nil
+	}
 	if err != nil {
 		return ExitUsage(fmt.Errorf("--listen: %w", err))
 	}
@@ -179,33 +204,76 @@ func serve(ctx context.Context, c serveConfig, asJSON bool, stdout, stderr io.Wr
 	notes := newServeNotes(stderr)
 	served, err := serveAt(ctx, c, address, admit, newServeLog(asJSON), stdout, notes)
 	if !served {
-		// A list of what is wrong is worth to wait for, until a signal comes.
-		notes.end(ctx.Done())
+		// A list of what is wrong is worth a longer wait.
+		patient, cancel := context.WithTimeout(ctx, serveListEnd)
+		defer cancel()
+		notes.end(patient.Done())
 		return err
 	}
 	now := make(chan struct{})
 	close(now)
 	notes.end(now)
-	if err != nil {
-		return &lateError{err}
-	}
-	return nil
+	return err
 }
+
+// errEnded: ctx ended first.
+var errEnded = errors.New("ended")
+
+// unlessEnded returns what f returns, or [errEnded] as soon as ctx ends: a lookup of a name,
+// reading a project and making a twin take no context. f goes on alone then, for as long as
+// the process is there, and late gets what it made.
+func unlessEnded[T any](ctx context.Context, f func() (T, error), late func(T)) (T, error) {
+	type result struct {
+		made T
+		err  error
+	}
+	results := make(chan result)
+	go func() {
+		made, err := f()
+		select {
+		case results <- result{made, err}:
+		case <-ctx.Done():
+			if late != nil && err == nil {
+				late(made)
+			}
+		}
+	}()
+	select {
+	case r := <-results:
+		return r.made, r.err
+	case <-ctx.Done():
+		return *new(T), errEnded
+	}
+}
+
+// What a test makes slow.
+var (
+	loadServed = readServed
+	newTwin    = twin.New
+)
 
 // serveAt is serve with its output: no write to stdout or stderr holds it. It reports whether
 // it has listened.
 func serveAt(ctx context.Context, c serveConfig, address *net.TCPAddr, admit clientCheck, log *serveLog, stdout io.Writer, notes *serveNotes) (served bool, err error) {
 	ctx, log.cancel = context.WithCancelCause(ctx)
 	defer log.cancel(nil)
-	p, err := readServed(c)
+	p, err := unlessEnded(ctx, func() (*servedProject, error) { return loadServed(c) }, nil)
+	if errors.Is(err, errEnded) {
+		return false, whyEnded(ctx)
+	}
 	if err != nil {
 		return false, err
 	}
 	// The clock of the scenario begins with the twin. So nothing that can wait, such as a
 	// write, and nothing that takes long is between it and the listener.
-	t, err := p.simulate(c, serverConfig(admit, log), log.twin, notes)
+	t, err := unlessEnded(ctx, func() (*twin.Twin, error) {
+		return newTwin(p.project, p.manifest, twin.Options{Server: serverConfig(admit, log), Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, Events: log.twin})
+	}, func(t *twin.Twin) { _ = endTwin(t) })
+	if errors.Is(err, errEnded) {
+		return false, whyEnded(ctx)
+	}
 	if err != nil {
-		return false, err
+		return false, whyNoTwin(err, notes)
 	}
 	areas := areasOf(t)
 	if p.blocks+len(areas) == 0 {
@@ -368,36 +436,37 @@ func readServed(c serveConfig) (*servedProject, error) {
 	return has, nil
 }
 
-// simulate makes the simulated controller. Its clock runs from here on.
-func (p *servedProject) simulate(c serveConfig, conf server.Config, events func(twin.Event), notes *serveNotes) (*twin.Twin, error) {
-	t, err := twin.New(p.project, p.manifest, twin.Options{Server: conf, Scenario: p.scenario, ZeroUnknown: c.ZeroUnknown, Events: events})
+// whyNoTwin is the error of serve for one of twin.New.
+func whyNoTwin(err error, notes *serveNotes) error {
 	if e, ok := errors.AsType[*twin.IncompleteError](err); ok {
 		var list strings.Builder
 		for _, u := range e.Unused {
 			list.WriteString("start value not understood: " + output.Printable(u.String()) + "\n")
 		}
 		notes.print(list.String())
-		return nil, exitInput(fmt.Errorf("%d start value(s) not understood: --zero-unknown goes on with zeros for them", len(e.Unused)))
+		return exitInput(fmt.Errorf("%d start value(s) not understood: --zero-unknown goes on with zeros for them", len(e.Unused)))
 	}
 	if errors.Is(err, twin.ErrFault) && errors.Is(err, twin.ErrOptions) {
 		// A fault of the kind stop. The option that the library names is none of this command.
 		text, _, _ := strings.Cut(err.Error(), "; Options.")
 		err = fmt.Errorf("%s, so a scenario for it can have no fault of the kind stop", text)
 	}
-	if err != nil {
-		return nil, exitInput(err)
-	}
-	return t, nil
+	return exitInput(err)
 }
 
 // checkServe waits until something accepts connections where serve listens, for as long as
 // --timeout says.
-func checkServe(ctx context.Context, c serveConfig, asJSON bool) error {
-	host, port, err := net.SplitHostPort(c.Listen)
+func checkServe(ctx context.Context, c serveConfig, asJSON bool, stdout io.Writer) error {
+	host, name, err := net.SplitHostPort(c.Listen)
 	if err != nil {
 		return ExitUsage(fmt.Errorf("--listen: %w", err))
 	}
-	if port == "0" {
+	// Here, since a port that cannot be would only look like one on which nobody listens yet.
+	port, err := net.DefaultResolver.LookupPort(ctx, "tcp", name)
+	if err != nil && ctx.Err() == nil {
+		return ExitUsage(fmt.Errorf("--listen: %w", err))
+	}
+	if port == 0 && err == nil {
 		return ExitUsage(errors.New("--check needs the port on which serve listens: name it with --listen"))
 	}
 	if c.Timeout <= 0 {
@@ -409,7 +478,7 @@ func checkServe(ctx context.Context, c serveConfig, asJSON bool) error {
 			host = "::1"
 		}
 	}
-	address, most := net.JoinHostPort(host, port), time.Duration(c.Timeout)*time.Millisecond
+	address, most := net.JoinHostPort(host, strconv.Itoa(port)), time.Duration(c.Timeout)*time.Millisecond
 	limited, cancel := context.WithTimeout(ctx, most)
 	defer cancel()
 	for {
@@ -426,11 +495,14 @@ func checkServe(ctx context.Context, c serveConfig, asJSON bool) error {
 			return &ExitError{Code: codeTransport, Err: fmt.Errorf("nothing accepts connections at %s within %v: %w", address, most, err)}
 		}
 	}
+	line := address + " accepts connections"
 	if asJSON {
 		b, _ := json.Marshal(map[string]any{"request": map[string]any{"listen": c.Listen}, "result": map[string]any{"address": address}})
-		_, err = fmt.Println(string(b))
-		return exitOutput(err)
+		line = string(b)
 	}
-	_, err = fmt.Println(address + " accepts connections")
+	_, err = unlessEnded(ctx, func() (int, error) { return fmt.Fprintln(stdout, line) }, nil)
+	if errors.Is(err, errEnded) { // stdout takes nothing
+		return ExitConnect(ctx.Err())
+	}
 	return exitOutput(err)
 }

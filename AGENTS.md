@@ -18,6 +18,7 @@ This repository follows **otfabric/engineering policy 1.11**, profile **cli** (`
 | Worked examples | EXAMPLES.md |
 | Protocol notes | PROTOCOL.md |
 | Security guidance | SECURITY.md |
+| The container image | docs/container.md |
 | Release history | RELEASE.md (`## vX.Y.Z` … `---`) |
 
 ## Hard rules
@@ -33,6 +34,8 @@ This repository follows **otfabric/engineering policy 1.11**, profile **cli** (`
 |---|---|
 | anything | `make check` |
 | the command line, exit codes or `main` | `make e2e` (builds the binary and runs it) |
+| `packaging`, or what `serve` answers clients | `make image-test` and `make interop` (Docker) |
+| a module in go.mod | `make e2e`, which compares THIRD_PARTY_NOTICES.md |
 | a single test run | `make test` |
 
 ## Definition of Done

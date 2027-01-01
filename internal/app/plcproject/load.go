@@ -59,11 +59,24 @@ func LoadScenario(path string) (*twin.Scenario, error) {
 	if path == "" {
 		return nil, nil
 	}
-	l := loader{room: project.MaxBytes}
-	if err := l.file(path, filepath.Base(path)); err != nil {
+	f, err := open(path)
+	if err != nil {
 		return nil, err
 	}
-	s, err := twin.ParseScenario(l.inputs[0].Data, twin.ScenarioLimits{})
+	return readScenario(f, path)
+}
+
+// maxScenario is the longest scenario in bytes, which is the default of package twin.
+const maxScenario = 1 << 20
+
+// readScenario reads f and closes it. Of one that is too long it reads one byte more than is
+// allowed, which is enough for the error.
+func readScenario(f io.ReadCloser, path string) (*twin.Scenario, error) {
+	data, err := io.ReadAll(io.LimitReader(f, maxScenario+1))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	s, err := twin.ParseScenario(data, twin.ScenarioLimits{Size: maxScenario})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -105,22 +118,26 @@ func (l *loader) path(path string) error {
 }
 
 func (l *loader) file(path, name string) error {
-	// Not a pipe or a device, which could keep the command waiting.
-	info, err := os.Stat(path)
+	f, err := open(path)
 	if err != nil {
 		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", path)
 	}
 	if len(l.inputs) == maxFiles {
-		return fmt.Errorf("more than %d files", maxFiles)
-	}
-	f, err := os.Open(filepath.Clean(path))
-	if err != nil {
-		return err
+		return errors.Join(fmt.Errorf("more than %d files", maxFiles), f.Close())
 	}
 	return l.add(f, path, name)
+}
+
+// open opens a file, and no pipe or device, which could keep the command waiting.
+func open(path string) (*os.File, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.Open(filepath.Clean(path))
 }
 
 // add reads f, the file at path, to its end and closes it.

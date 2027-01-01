@@ -93,13 +93,15 @@ func TestLoad_Directory(t *testing.T) {
 
 func TestLoad_Refused(t *testing.T) {
 	dir := write(t, t.TempDir(), map[string]string{"empty/readme.txt": "", "bad/a.db": "\xff", "two/a.db": motor, "three/a.db": motor})
+	none := filepath.Join(dir, "none.db")
+	_, missing := os.Stat(none)
 	for name, paths := range map[string][]string{
-		"no such file":              {filepath.Join(dir, "none.db")},
-		"no .db, .udt":              {filepath.Join(dir, "empty")},
-		"not a TIA Portal":          {filepath.Join(dir, "bad")},
-		"two sources of one":        {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
-		"not a regular file":        {os.DevNull},
-		"no .db, .udt, .nvt, .scl,": {},
+		missing.(*os.PathError).Err.Error(): {none},
+		"no .db, .udt":                      {filepath.Join(dir, "empty")},
+		"not a TIA Portal":                  {filepath.Join(dir, "bad")},
+		"two sources of one":                {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
+		"not a regular file":                {os.DevNull},
+		"no .db, .udt, .nvt, .scl,":         {},
 	} {
 		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%v: %v, want %q", paths, err, name)
@@ -340,5 +342,19 @@ func TestLoadScenario(t *testing.T) {
 		if s, err := LoadScenario(file); !errors.Is(err, want) || (s == nil) != (want != nil) {
 			t.Errorf("%.20s: %v, %v", text, s, err)
 		}
+	}
+}
+
+// endless is a file that does not end, and counts what is read of it.
+type endless struct{ read int }
+
+func (e *endless) Read(b []byte) (int, error) { e.read += len(b); return len(b), nil }
+func (*endless) Close() error                 { return nil }
+
+// A scenario that is too long is not read to its end.
+func TestScenarioTooLong(t *testing.T) {
+	f := new(endless)
+	if _, err := readScenario(f, "long.json"); !errors.Is(err, twin.ErrLimit) || !strings.HasPrefix(err.Error(), "long.json: ") || f.read > maxScenario+1 {
+		t.Errorf("%v after %d bytes", err, f.read)
 	}
 }

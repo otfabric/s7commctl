@@ -4,6 +4,7 @@ package s7commctl
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/model"
+	"github.com/otfabric/go-s7comm/wire"
 
 	"github.com/otfabric/s7commctl/internal/app/config"
 	"github.com/otfabric/s7commctl/internal/app/output"
@@ -24,7 +26,11 @@ var fingerprintConfig = config.DefaultFingerprintConfig()
 var fingerprintCmd = &cobra.Command{
 	Use:   "fingerprint",
 	Short: "Fingerprint an S7 device",
-	RunE:  runFingerprint,
+	Long: `Read the identity, the protection level and what the connection was given, and try one read and
+one list of blocks. "Write likely" is concluded from the protection level, and is no when the
+CPU refuses that read as not allowed. It does not look at whether PUT/GET access is permitted, or whether a data block is optimized or
+write-protected, and it tries no write.`,
+	RunE: runFingerprint,
 }
 
 func init() {
@@ -64,6 +70,9 @@ func runFingerprint(cmd *cobra.Command, args []string) error {
 	protection, protErr := c.GetProtectionLevel(cmd.Context())
 	readRes, readErr := c.ReadMerkers(cmd.Context(), 0, 1)
 	_, uploadProbeErr := c.ListBlocks(cmd.Context(), model.BlockDB)
+	if err := cmd.Context().Err(); err != nil { // and no result with what an interrupt left out
+		return ExitRuntime(fmt.Errorf("fingerprint failed: %w", err))
+	}
 
 	view := &output.FingerprintView{
 		CPUType:            info.CPUType,
@@ -79,7 +88,7 @@ func runFingerprint(cmd *cobra.Command, args []string) error {
 		AcceptedTSAP:       fmt.Sprint(connInfo.RemoteTSAP),
 		Protection:         protection.String(),
 		SupportsRead:       readErr == nil && readRes != nil && readRes.OK(),
-		WriteLikelyAllowed: protErr == nil && protection == model.ProtectionNone,
+		WriteLikelyAllowed: protErr == nil && protection == model.ProtectionNone && !accessRefused(readRes, readErr),
 		SupportsSZL:        true,
 		UploadProbeOK:      uploadProbeErr == nil,
 	}
@@ -115,6 +124,32 @@ func runFingerprint(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprint(os.Stdout, output.FormatFingerprint(view, fingerprintConfig.Format))
 	return nil
+}
+
+// accessRefused reports whether the CPU answered a read that it is not allowed: with the code
+// 0x03 for the value, or with one of the errors for the whole request that ERRORS.md of go-s7comm
+// lists for it, such as 0x8104 without PUT/GET permission. An address that is not there, a
+// timeout or a lost connection is none of these, and says nothing about a write.
+func accessRefused(r *client.ReadResult, err error) bool {
+	if err == nil {
+		err = r.Err()
+	}
+	if r != nil && r.ReturnCode == wire.RetCodeAccessFault {
+		return true
+	}
+	e, ok := errors.AsType[*wire.S7Error](err)
+	if !ok {
+		return false
+	}
+	switch e.Class {
+	case wire.ErrClassApp, wire.ErrClassResource:
+		return e.Code == 0x04
+	case wire.ErrClassSupplies:
+		return true
+	case wire.ErrClassAccess:
+		return e.Code != 0x01 && e.Code != 0x04 // an invalid address, and an invalid data type
+	}
+	return false
 }
 
 var (

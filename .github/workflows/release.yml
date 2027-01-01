@@ -6,21 +6,40 @@ on:
   workflow_dispatch:
     inputs:
       bump:
+        # No "none": the shared workflow would build the archives of the newest release again,
+        # from another commit and with another date. What failed is repeated with "Re-run failed
+        # jobs", which takes the archives that are there (CONTRIBUTING.md).
         description: Version bump type
         required: true
         type: choice
         options:
-          - none
           - patch
           - minor
           - major
         default: patch
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  IMAGE: ghcr.io/otfabric/s7commctl
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default does not have
 
 jobs:
+  # Before anything is published: the image of this commit, on both platforms.
+  image-before:
+    name: Image of this commit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image.yml
+
   release-s7commctl-binary:
+    needs: image-before
+    permissions:
+      contents: write
     uses: otfabric/.github/.github/workflows/go-binary-release.yml@v3.9.0
     with:
       bump: ${{ inputs.bump }}
@@ -29,3 +48,222 @@ jobs:
       ldflags: "-s -w -X main.version=${VERSION} -X main.tag=${TAG} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}"
       run-tests: true
     secrets: inherit
+
+  # The container image of the release above: build, test, attest, and only then the tag, so
+  # that whatever fails leaves no tag. Then run the failed jobs again, and never all jobs: that
+  # would be another version. A tag that is there is never given to another image.
+  image-build:
+    name: Image, without a tag
+    needs: release-s7commctl-binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.release-s7commctl-binary.outputs.tag }}
+      VERSION: ${{ needs.release-s7commctl-binary.outputs.version }}
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nobody has the tag
+        # 2: the registry knows no image of this name, or does not tell. So it is before the
+        # first one, and image-publish asks again when there is one.
+        run: |
+          code=0
+          digest=$(packaging/image-digest.sh "$IMAGE:$VERSION") || code=$?
+          if [ "$code" = 2 ]; then
+            echo "::warning::The registry knows no $IMAGE: right only for the first image"
+          elif [ "$code" != 0 ]; then
+            exit 1
+          elif [ "$digest" != none ]; then
+            echo "::error::$IMAGE:$VERSION is $digest, and stays that"
+            exit 1
+          fi
+      - name: Take the binaries of the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir assets
+          gh release download "$TAG" -D assets -p "s7commctl-$VERSION-linux-a*64.tar.gz" -p "s7commctl-$VERSION-checksums.txt"
+          packaging/release-binaries.sh assets "$VERSION" "$(git rev-parse HEAD)" context
+          # The same asked of the program: image-test does it for both platforms.
+          context/amd64/s7commctl version | grep -F "s7commctl $VERSION (" | grep -F "commit $(git rev-parse HEAD),"
+          cp LICENSE THIRD_PARTY_NOTICES.md context/
+      - name: Build and push without a tag
+        id: push
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          description="Command-line tool for Siemens S7 PLCs, with a simulated controller for tests"
+          docker buildx build -f packaging/Dockerfile --platform linux/amd64,linux/arm64 \
+            --annotation "index:org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --annotation "index:org.opencontainers.image.description=$description" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.description=$description" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --provenance=false --metadata-file metadata.json \
+            --output "type=image,name=$IMAGE,push-by-digest=true,push=true,rewrite-timestamp=true" context
+          jq -er '"digest=" + ."containerimage.digest"' metadata.json | tee -a "$GITHUB_OUTPUT"
+
+  image-test:
+    name: Test the image (${{ matrix.arch }})
+    needs: [release-s7commctl-binary, image-build]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.release-s7commctl-binary.outputs.version }}
+      S7COMMCTL_IMAGE: ghcr.io/otfabric/s7commctl@${{ needs.image-build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-s7commctl-binary.outputs.tag }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: It is the release, and what it promises
+        run: |
+          docker pull -q "$S7COMMCTL_IMAGE"
+          # Of this version and of the commit that has its tag.
+          docker run --rm "$S7COMMCTL_IMAGE" version | grep -F "s7commctl $VERSION (" | grep -F "commit $(git rev-parse HEAD),"
+          mkdir bin
+          go build -o bin/s7commctl .
+          packaging/test-image.sh "$S7COMMCTL_IMAGE" bin/s7commctl
+      - name: Clients of others
+        run: go test -count=1 -v -timeout 5m -tags interop ./interop
+      - name: Scan (fixable CRITICAL and HIGH)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.S7COMMCTL_IMAGE }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  image-publish:
+    name: Attest the image and give it its tag
+    needs: [release-s7commctl-binary, image-build, image-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    # Nobody gives the tag between the question and the answer.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.release-s7commctl-binary.outputs.version }}
+      DIGEST: ${{ needs.image-build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-s7commctl-binary.outputs.tag }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      - name: Verify the provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for try in 1 2 3 4 5; do # it can take a moment until GitHub shows it
+            gh attestation verify "oci://$IMAGE@$DIGEST" -R "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" && exit 0
+            sleep $((try * 5))
+          done
+          exit 1
+      - name: Give it its tag
+        run: |
+          there=$(packaging/image-digest.sh "$IMAGE:$VERSION")
+          if [ "$there" != none ] && [ "$there" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:$VERSION is $there, and stays that"
+            exit 1
+          fi
+          if [ "$there" = none ]; then
+            docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
+          fi
+          test "$(packaging/image-digest.sh "$IMAGE:$VERSION")" = "$DIGEST"
+
+  image-notes:
+    name: Name the image in the release notes
+    needs: [release-s7commctl-binary, image-build, image-publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.release-s7commctl-binary.outputs.version }}
+      TAG: ${{ needs.release-s7commctl-binary.outputs.tag }}
+      DIGEST: ${{ needs.image-build.outputs.digest }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          echo "\`$IMAGE:$VERSION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if grep -qF "$DIGEST" notes.md; then exit 0; fi
+          {
+            echo
+            echo "### Container image"
+            echo
+            echo "\`$IMAGE:$VERSION@$DIGEST\`, for linux/amd64 and linux/arm64. How to use it: [docs/container.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/container.md)."
+          } >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
+
+  # Every job above is logged in, and a private package looks fine to it. A new package is
+  # private, and only an owner can change that, by hand (CONTRIBUTING.md). So this comes last:
+  # all is there, and the run stays red until users can have the image.
+  image-public:
+    name: Everybody can pull the image
+    needs: [image-build, image-notes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      DIGEST: ${{ needs.image-build.outputs.digest }}
+    steps:
+      - run: |
+          DOCKER_CONFIG=$(mktemp -d) # no login
+          export DOCKER_CONFIG
+          for try in 1 2 3; do
+            if docker pull "$IMAGE@$DIGEST"; then exit 0; fi
+            sleep $((try * 5))
+          done
+          echo "::error title=The image cannot be pulled without a login::The release is complete, but users cannot have the image. If the package is private, an owner makes it public once: https://github.com/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/${IMAGE##*/}/settings, Change visibility. Then run the failed jobs again, and not all jobs."
+          exit 1

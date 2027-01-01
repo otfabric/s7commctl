@@ -30,8 +30,8 @@ jobs:
     name: Per-package coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: make coverage-pkg-check
@@ -41,8 +41,48 @@ jobs:
     name: End-to-end
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: make e2e
+
+  image:
+    name: Container image
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image.yml
+
+  # The tests on Windows, and those with the real s7commctl.exe: above all how serve ends there.
+  windows:
+    name: Windows (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./...
+      - name: The tests with s7commctl.exe
+        run: |
+          go build -o bin/s7commctl.exe .
+          S7COMMCTL_E2E_BIN=$(cygpath -w "$PWD/bin/s7commctl.exe") S7COMMCTL_E2E_VERSION='' go test -count=1 -v -timeout 5m -tags e2e ./e2e
+      - name: No process is left
+        if: always()
+        run: |
+          tasklist > tasks.txt
+          if grep -i s7commctl tasks.txt; then exit 1; fi

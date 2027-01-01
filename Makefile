@@ -1,4 +1,4 @@
-.PHONY: help all run fmt lint lint-ci vet test check quality tidy build build-nocheck build-all release-all install clean coverage coverage-pkg-check cover vuln e2e docs-check
+.PHONY: help all run fmt lint lint-ci vet test check quality tidy build build-nocheck build-all release-all install clean coverage coverage-pkg-check cover vuln e2e docs-check image image-test interop
 
 help: ## This help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -143,6 +143,23 @@ e2e: ## Build the binary and run the e2e suite against it
 	@mkdir -p bin
 	@go build $(LDFLAGS) -o bin/s7commctl $(APP_SRC)
 	@S7COMMCTL_E2E_BIN=$(CURDIR)/bin/s7commctl S7COMMCTL_E2E_VERSION=$(VERSION) go test -count=1 -tags=e2e ./e2e/...
+
+# The container image for this machine, as the release workflow builds it for both platforms.
+IMAGE ?= s7commctl:local
+image: ## Build the container image for this machine as s7commctl:local (Docker)
+	@arch=$$(docker version -f '{{.Server.Arch}}') && mkdir -p $(RELEASE_DIR)/image/$$arch && \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath $(LDFLAGS) -o $(RELEASE_DIR)/image/$$arch/$(APP_NAME) . && \
+		cp LICENSE THIRD_PARTY_NOTICES.md $(RELEASE_DIR)/image/ && \
+		docker build -q -f packaging/Dockerfile -t $(IMAGE) $(RELEASE_DIR)/image
+
+image-test: image ## Test what the image promises (Docker)
+	@mkdir -p bin
+	@go build $(LDFLAGS) -o bin/$(APP_NAME) $(APP_SRC)
+	@packaging/test-image.sh $(IMAGE) bin/$(APP_NAME)
+
+# The images of the clients are pinned in interop/interop_test.go.
+interop: image ## Clients of others against serve in the image (Docker)
+	@S7COMMCTL_IMAGE=$(IMAGE) go test -count=1 -v -timeout 5m -tags interop ./interop
 
 # The documents against the code (DOC-008): docsync, as docs-check.yml runs it.
 docs-check: ## Check that the documents agree with the code (docsync)

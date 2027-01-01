@@ -4,6 +4,8 @@ package s7commctl
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -190,7 +192,7 @@ func TestGenerateGoErrors(t *testing.T) {
 		{2, "has a name already", []string{dir, "--rename", "Motor=A", "--rename", "Motor=B"}},
 		{2, "gen: name", []string{dir, "--rename", "Nothing=A"}},
 		{2, "no data block and no tag Nothing", []string{dir, "--name", "Nothing"}},
-		{3, "no such file", []string{filepath.Join(dir, "no.db")}},
+		{3, noSuchFile(t), []string{filepath.Join(dir, "no.db")}},
 		{3, "18 bytes in the manifest", []string{dir, "--manifest", manifestFile(t, `"Motor": {"number": 12, "size": 18}`)}},
 		{3, "gen: not writable", []string{dir, "--writable", "Motor.Count"}},
 		{3, "ExternalWritable", append(drive[:3:3], "--writable", "Drive.Hours")},
@@ -317,11 +319,38 @@ func TestGenerateStdoutFails(t *testing.T) {
 }
 
 func TestErrorText(t *testing.T) {
-	got := errorText(errors.New("a\x1b[31m\u009bb\nc ä"))
+	got := errorText(errors.Join(errors.New("a\x1b[31m\u009bb"), errors.New("c ä")))
 	if got != `a\x1b[31m\xc2\x9bb`+"\nc ä" {
 		t.Errorf("%q", got)
 	}
+
+	// A line end that is no separator cannot begin a line of its own, wherever it comes from.
+	path := "no such\nError: x"
+	_, missing := os.Stat(path)
+	both := fmt.Errorf("files: %w: %w", errors.Join(fmt.Errorf("%s: %w", path, io.EOF), io.ErrClosedPipe), missing)
+	want := `files: no such\x0aError: x: EOF` + "\n" + `io: read/write on closed pipe: ` + strings.ReplaceAll(missing.Error(), "\n", `\x0a`)
+	if got := errorText(exitInput(both)); got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := errorText(&strange{"a\nb"}); got != `a\x0ab` { // with an inner error that it does not name
+		t.Errorf("%q", got)
+	}
+	const title = "\n\nDid you mean this?\n"
+	for _, text := range []string{"no" + title + "\tserve\n", `unknown command "x"` + title + "\tserve\nError: x\n", `unknown command "x"` + title + "\t\x1b[31m\n"} {
+		if got := errorText(errors.New(text)); strings.Contains(got, "\n") || strings.Contains(got, "\x1b") {
+			t.Errorf("a text like that of cobra: %q", got)
+		}
+	}
+	r := runCLI(t, "serv")
+	if got := errorText(r.err); got != r.err.Error() || !strings.Contains(got, "\n\nDid you mean this?\n\tserve\n") {
+		t.Errorf("%q", got)
+	}
 }
+
+type strange struct{ text string }
+
+func (e *strange) Error() string   { return e.text }
+func (e *strange) Unwrap() []error { return []error{nil, io.EOF} }
 
 func TestGenerateMarker(t *testing.T) {
 	r := runCLI(t, "generate", "marker", driveExport, "--manifest", driveManifest, "--block", "drive").ok(t)
@@ -341,12 +370,25 @@ func TestGenerateMarker(t *testing.T) {
 		}
 	}
 
+	// Who reads only the help has to know that a download can keep the old marker.
+	help := strings.Join(strings.Fields(runCLI(t, "generate", "marker", "--help").ok(t).stdout), " ")
+	for _, want := range []string{
+		"A download can keep the old values in the controller, and then an older program that can write still writes.",
+		"Stop such programs before the download.",
+		`compare these values with what "read --area DB --type dword" gives for the last 20 bytes`,
+		"start programs that can write only when all five are equal",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help does not say %q:\n%s", want, help)
+		}
+	}
+
 	dir := motorProject(t)
 	runCLI(t, "generate", "marker", dir).exits(t, 2, "--block is required")
 	runCLI(t, "generate", "marker", dir, "--block", "Motor", "--format", "xml").exits(t, 2, "unknown format")
 	runCLI(t, "generate", "marker", dir, "--block", "Pump").exits(t, 2, `no data block "Pump"`)
 	runCLI(t, "generate", "marker", dir, "--block", "Motor").exits(t, 3, "gen: not writable")
-	runCLI(t, "generate", "marker", filepath.Join(dir, "no.db"), "--block", "Motor").exits(t, 3, "no such file")
+	runCLI(t, "generate", "marker", filepath.Join(dir, "no.db"), "--block", "Motor").exits(t, 3, noSuchFile(t))
 }
 
 // badFile fails as a full disk does.

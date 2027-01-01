@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -736,6 +737,89 @@ func TestDiagnostic_ReadFailure(t *testing.T) {
 	}
 }
 
+// Port 0 is port 102, and the output names the port that was used. The connection fails at the
+// proxy, so nothing depends on what listens on port 102 here.
+func TestDiagnostic_PortZero(t *testing.T) {
+	r := runCLI(t, "diagnostic", "--ip", "127.0.0.1", "--port", "0", "--proxy", "socks5://127.0.0.1:"+closedPort(t),
+		"--format", "json").wantFailure(t, "connect failed")
+	m := r.jsonOut(t)
+	wantField(t, m, float64(102), "target", "port")
+	wantField(t, m, "runtime", "error", "code")
+}
+
+// A CPU can refuse the diagnostic buffer, its state or its protection level, and answer the
+// others: what is known is there, and what is not has its reason. The exit code is that of the
+// diagnostic buffer alone.
+func TestDiagnostic_Partial(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		refused            []uint16
+		code               int
+		text, quiet, warns string
+		known              map[string]any
+	}{
+		{"state", []uint16{wire.SZLCPUState}, 0, "CPU State: unknown (", "UNKNOWN\n", "WARNING: CPU state unknown: ",
+			map[string]any{"cpu_state": "UNKNOWN", "protection_level": "Read/Write Protected", "protection_error": nil}},
+		{"buffer", []uint16{wire.SZLDiagBuffer}, codeProtocol, "CPU State: RUN\nProtection: Read/Write Protected\n", "RUN\n", "",
+			map[string]any{"cpu_state": "RUN", "cpu_state_error": nil, "protection_level": "Read/Write Protected", "protection_error": nil}},
+		{"buffer and level", []uint16{wire.SZLDiagBuffer, wire.SZLProtectionInfo}, codeProtocol, "CPU State: RUN\nProtection: unknown (", "RUN\n", "",
+			map[string]any{"cpu_state": "RUN", "cpu_state_error": nil, "protection_level": nil}},
+		{"buffer and state", []uint16{wire.SZLDiagBuffer, wire.SZLCPUState}, codeProtocol, "Protection: Read/Write Protected\n", "", "WARNING: CPU state unknown: ",
+			map[string]any{"cpu_state": "UNKNOWN", "protection_level": "Read/Write Protected", "protection_error": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakePLC(t)
+			p.szl = func(id, index uint16) fakeReply {
+				if slices.Contains(tc.refused, id) {
+					return fakeReply{ret: 0x05}
+				}
+				return defaultSZL(id, index)
+			}
+			run := func(args ...string) cliResult {
+				t.Helper()
+				r := runCLI(t, p.args(append([]string{"diagnostic"}, args...)...)...)
+				want := ""
+				if tc.code != 0 {
+					want = "read diagnostic buffer failed"
+				}
+				if exitCode(r.err) != tc.code || tc.code != 0 && !strings.Contains(r.err.Error(), want) {
+					t.Fatalf("exit %d, %v, want %d", exitCode(r.err), r.err, tc.code)
+				}
+				return r
+			}
+			for _, format := range []string{"text", "table"} {
+				if r := run("--format", format); !strings.Contains(r.stdout, tc.text) || strings.Contains(r.stdout, "entries") != (tc.code == 0 && format == "text") {
+					t.Errorf("%s:\n%s", format, r.stdout)
+				}
+			}
+			if r := run("--quiet"); r.stdout != tc.quiet || !strings.HasPrefix(r.stderr, tc.warns) || tc.warns == "" && r.stderr != "" {
+				t.Errorf("quiet: %q, %q", r.stdout, r.stderr)
+			}
+			r := run("--format", "json")
+			m := r.jsonOut(t)
+			in := "result"
+			if tc.code != 0 {
+				if quiet := run("--format", "json", "--quiet"); quiet.stdout != r.stdout {
+					t.Errorf("a failure with --quiet:\n%s\nwithout:\n%s", quiet.stdout, r.stdout)
+				}
+				in = "known"
+				if _, ok := m["result"]; ok {
+					t.Error("there is a result beside the error")
+				}
+				wantField(t, m, "runtime", "error", "code")
+			}
+			for name, want := range tc.known {
+				wantField(t, m, want, in, name)
+			}
+			for name, id := range map[string]uint16{"cpu_state_error": wire.SZLCPUState, "protection_error": wire.SZLProtectionInfo} {
+				if text, _ := field(t, m, in, name).(string); (text != "") != slices.Contains(tc.refused, id) {
+					t.Errorf("%s = %q", name, text)
+				}
+			}
+		})
+	}
+}
+
 func TestDiagnostic_ConnectFailureJSONEnvelope(t *testing.T) {
 	port := closedPort(t)
 	r := runCLI(t, "diagnostic", "--ip", "127.0.0.1", "--port", port, "--timeout", "500", "--format", "json").
@@ -774,21 +858,96 @@ func TestFingerprint_Formats(t *testing.T) {
 }
 
 func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
+	// A write is not likely when the CPU refuses a read as not allowed. That the address is not
+	// there, or that no answer came, says nothing about it.
+	for name, c := range map[string]struct {
+		read  fakeReply
+		write bool
+	}{
+		"not allowed":             {fakeReply{ret: wire.RetCodeAccessFault}, false},
+		"no PUT/GET":              {fakeReply{class: 0x81, code: 0x04}, false},
+		"the same of an S7-300":   {fakeReply{class: 0x83, code: 0x04}, false},
+		"the error 0x8500":        {fakeReply{class: 0x85, code: 0x00}, false},
+		"no access rights":        {fakeReply{class: 0x87, code: 0x00}, false},
+		"the address in 0x8701":   {fakeReply{class: 0x87, code: 0x01}, true},
+		"the type in 0x8704":      {fakeReply{class: 0x87, code: 0x04}, true},
+		"another error":           {fakeReply{class: 0x83, code: 0x01}, true},
+		"an error of no class":    {fakeReply{class: 0x82, code: 0x04}, true},
+		"an invalid address":      {fakeReply{ret: 0x05}, true},
+		"no such area":            {fakeReply{ret: 0x0A}, true},
+		"the connection is ended": {fakeReply{hangUp: true}, true},
+		"no answer in time":       {fakeReply{silent: true}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFakePLC(t)
+			p.read = func(byte, int, int, int) fakeReply { return c.read }
+			p.szl = func(id, index uint16) fakeReply {
+				switch id {
+				case wire.SZLBlockList:
+					return fakeReply{ret: 0x05}
+				case wire.SZLProtectionInfo:
+					return fakeReply{data: protectionSZL(1)} // Siemens level 1: no protection
+				}
+				return defaultSZL(id, index)
+			}
+			args := []string{"fingerprint"}
+			if c.read.silent {
+				args = append(args, "--request-timeout", "300")
+			}
+			m := runCLI(t, p.args(append(args, "--format", "json")...)...).ok(t).jsonOut(t)
+			wantField(t, m, false, "result", "supports_read")
+			wantField(t, m, "No Protection", "result", "protection")
+			wantField(t, m, c.write, "result", "write_likely_allowed")
+			likely := "no, since a read was refused"
+			if c.write {
+				likely = "yes, by the protection level"
+			} else {
+				wantField(t, m, false, "result", "upload_probe_ok")
+			}
+			runCLI(t, p.args(args...)...).ok(t).has(t, "│ Write likely    │ "+likely+" ", "PUT/GET", "No write was tried")
+		})
+	}
+}
+
+// An interrupt during the later requests is an interrupt, also when one before it failed, and
+// what was not asked any more is no result.
+func TestInterruptedBetweenRequests(t *testing.T) {
+	for _, args := range [][]string{{"diagnostic"}, {"fingerprint"}, {"fingerprint", "--format", "json"}} {
+		for _, refused := range []bool{false, true} {
+			p := newFakePLC(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			p.szl = func(id, index uint16) fakeReply {
+				switch {
+				case id == wire.SZLProtectionInfo:
+					cancel()
+				case id == wire.SZLDiagBuffer && refused:
+					return fakeReply{ret: 0x05}
+				}
+				return defaultSZL(id, index)
+			}
+			r := runCLIContext(t, ctx, p.args(args...)...)
+			wantInterrupted(t, r)
+			if r.stdout != "" {
+				t.Errorf("%v: a result after an interrupt:\n%s", args, r.stdout)
+			}
+			cancel()
+		}
+	}
 	p := newFakePLC(t)
-	p.read = func(byte, int, int, int) fakeReply { return fakeReply{ret: 0x05} }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	p.szl = func(id, index uint16) fakeReply {
-		switch id {
-		case wire.SZLBlockList:
-			return fakeReply{ret: 0x05}
-		case wire.SZLProtectionInfo:
-			return fakeReply{data: protectionSZL(1)} // Siemens level 1: no protection
+		if id == wire.SZLProtectionInfo {
+			cancel()
 		}
 		return defaultSZL(id, index)
 	}
-	m := runCLI(t, p.args("fingerprint", "--format", "json")...).ok(t).jsonOut(t)
-	wantField(t, m, false, "result", "supports_read")
-	wantField(t, m, false, "result", "upload_probe_ok")
-	wantField(t, m, true, "result", "write_likely_allowed")
+	r := runCLIContext(t, ctx, p.args("diagnostic", "--format", "json")...)
+	wantInterrupted(t, r)
+	m := r.jsonOut(t)
+	if _, ok := m["result"]; ok || m["error"] == nil {
+		t.Errorf("%v", m)
+	}
 }
 
 // TestProtectionUnknown: when the protection level cannot be read, fingerprint
@@ -822,7 +981,8 @@ func TestProtectionUnknown(t *testing.T) {
 			}
 
 			r := runCLI(t, p.args("fingerprint")...).ok(t).has(t, "│ Protection      │ unknown ")
-			r.lacks(t, "No Protection")
+			r.lacks(t, "No Protection", "yes")
+			r.has(t, "│ Write likely    │ unknown ")
 			if !strings.Contains(r.stderr, "protection level unknown: ") {
 				t.Errorf("fingerprint: stderr = %q, want the reason", r.stderr)
 			}

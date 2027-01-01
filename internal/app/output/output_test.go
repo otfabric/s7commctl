@@ -229,6 +229,26 @@ func TestFormatFingerprint(t *testing.T) {
 	}
 }
 
+// The table says what "Write likely" is concluded from, whatever the answer is.
+func TestFormatFingerprint_WriteLikely(t *testing.T) {
+	for _, tc := range []struct {
+		view                    FingerprintView
+		protection, writeLikely string
+	}{
+		{FingerprintView{Protection: "No Protection", WriteLikelyAllowed: true}, "No Protection", "yes, by the protection level"},
+		{FingerprintView{Protection: "No Protection"}, "No Protection", "no, since a read was refused"},
+		{FingerprintView{Protection: "Write Protected"}, "Write Protected", "no"},
+		{FingerprintView{ProtectionError: "refused"}, "unknown", "unknown"},
+	} {
+		got := FormatFingerprint(&tc.view, FormatTable)
+		for _, want := range []string{"│ Protection      │ " + tc.protection + " ", "│ Write likely    │ " + tc.writeLikely + " ", writeLikelyNote} {
+			if !strings.Contains(got, want) {
+				t.Errorf("no %q in:\n%s", want, got)
+			}
+		}
+	}
+}
+
 func TestPrintJSON(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
