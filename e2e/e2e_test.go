@@ -447,6 +447,32 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 }
 
+// wantScript runs the script of EXAMPLES.md. What comes after it, which starts the programs that
+// write, runs only when the comparison ends with 0, and otherwise the script ends with its code.
+func wantScript(t *testing.T, script string, want int) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	_, err2 := exec.LookPath("jq")
+	if err := errors.Join(err, err2); runtime.GOOS == "windows" || err != nil {
+		t.Logf("the script was not run: %v", err)
+		return
+	}
+	script = `s7commctl() { "$S7COMMCTL_E2E_BIN" "$@"; }` + "\n" + script + "\necho PROGRAMS THAT WRITE\n"
+	for _, options := range []string{"-c", "-ec"} { // a CI job often has -e
+		cmd := exec.Command(bash, options, script)
+		cmd.Dir = t.TempDir() // for marker.json
+		bin, err := filepath.Abs(os.Getenv("S7COMMCTL_E2E_BIN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(os.Environ(), "S7COMMCTL_E2E_BIN="+bin)
+		output, _ := cmd.CombinedOutput()
+		if code, goesOn := cmd.ProcessState.ExitCode(), strings.Contains(string(output), "PROGRAMS THAT WRITE"); code != want || goesOn != (want == 0) || !strings.Contains(string(output), "Drive\t") {
+			t.Errorf("bash %s: exit %d, want %d, goes on %v\n%s", options, code, want, goesOn, output)
+		}
+	}
+}
+
 // A download that keeps the old marker, and one that does not: compare marker finds the first
 // one, and is content with the second. The controller is a simulated S7-300, which tells the
 // length, and then an S7-1500, which does not. The command is the one of EXAMPLES.md, and the
@@ -505,6 +531,11 @@ func TestCompareMarker(t *testing.T) {
 	_, command, _ := strings.Cut(string(examples), "### After a download: is the new marker in the controller?")
 	_, command, _ = strings.Cut(command, "   s7commctl ")
 	command, _, _ = strings.Cut(command, "\n")
+	_, script, _ := strings.Cut(string(examples), "\n```bash\ncode=0\n")
+	script, _, _ = strings.Cut("code=0\n"+script, "\n```\n")
+	if !strings.Contains(script, "s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 ") {
+		t.Fatalf("the script of EXAMPLES.md: %q", script)
+	}
 	if command != "compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1" {
 		t.Fatalf("the first command of EXAMPLES.md after a download: %q", command)
 	}
@@ -551,6 +582,7 @@ func TestCompareMarker(t *testing.T) {
 			if t.Failed() || testing.Verbose() {
 				t.Log(output)
 			}
+			wantScript(t, strings.NewReplacer("./export", "'"+project+"'", "plant.json", "'"+s7300+"'", "192.168.0.1", "127.0.0.1 --port "+port).Replace(script), test.exit)
 			if err := askToEnd(cmd); err != nil {
 				t.Fatal(err)
 			}

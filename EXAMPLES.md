@@ -623,26 +623,36 @@ A new marker in the project stops an older program only when it is in the contro
    s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1
    ```
 
-   It takes every data block that ends with a `LayoutMarker`, or those of `--block`. Take the XML and the manifest that the code was made from.
+   **Look at the first line:** it says which controller was asked, and how. Variables such as `S7COMMCTL_PORT` and `S7COMMCTL_LOCAL_TSAP`, maybe left from a try with `serve`, count for this command too, and TSAPs win over `--rack` and `--slot`.
+
+   It takes every data block that has a member `LayoutMarker`, or those of `--block`. **The line `Not compared` names the others.** Is one of them written by a program? Then its marker is missing in the project, and the exit code does not say so. Take the XML and the manifest that the code was made from.
 
 3. **Start programs that can write only when it says `equal`,** which is exit code 0. A data block that kept the old marker looks like this, with exit code 1:
 
    ```
+   Controller: 192.168.0.1, port 102, rack 0, slot 1
    Drive (DB20): mismatch. The project from before can still be in the controller: start no program that writes
      marker: the marker of another layout, or of one with other restrictions
      in the project:    16#53374D02 16#08F97BAE 16#4C2A41F4 16#611E5270 16#E8F778A5
      in the controller: 16#53374D02 16#AF81307E 16#7B22584A 16#3F281605 16#B07FC490
-   0 of 1 data block(s) equal, 1 mismatch, at the moment of the read. This does not replace the check before each write, and does not show that older programs are stopped
+   0 of 1 compared data block(s) equal, 1 mismatch, at the moment of the read. This does not replace the check before each write, and does not show that older programs are stopped
+   Not compared, 1 other data block(s) of the project: Recipe
    ```
 
 4. **On a mismatch,** the data block did not get its start values. Somebody who knows the process decides how and when it gets them, because that can reset other values and stop the CPU. Then compare again.
 5. **On `insufficient evidence`** something could not be read or was not told, and the next lines say what. When the marker is equal and only the length is not known, this is no sign of an old project. Generated code refuses to write there as well, because it asks for the length before each write. Only S7-300 CPUs are recorded telling it.
 
-In a script, stop on every exit code but 0. One mismatch gives 1, also when another data block could not be read, so a script that tries again after 4 or 5 does not pass over it. What was found is in the JSON output:
+In a script, **name each data block that programs write with `--block`:** when one has no marker in the project any more, that is an error there, with exit code 3. Without `--block` it is only named in the output. Stop on every exit code but 0. One mismatch gives 1, also when another data block could not be read, so a script that tries again after 4 or 5 does not pass over it. This one shows what was found, and ends with the same code:
 
 ```bash
-s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --format json > marker.json || echo "start no program that writes" >&2
-jq -r '.result.blocks[] | [.block, .verdict, .marker, .length] | @tsv' marker.json
+code=0
+s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --rack 0 --slot 1 --block Drive --format json > marker.json || code=$?
+jq -r '(.target | tostring), (.result.blocks[] | [.block, .verdict, .marker, .length] | @tsv)' marker.json || true
+if [ "$code" -ne 0 ]; then
+  echo "start no program that writes" >&2
+  exit "$code"
+fi
+# Only from here on: start the programs that write.
 ```
 
 To try it without a PLC, use the simulated controller of `serve`. It tells the length only when the manifest has the family S7-300.

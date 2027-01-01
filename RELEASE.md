@@ -16,7 +16,7 @@ A container image with the simulated controller, for the tests of an S7 client i
 After each change of a data block that such a program writes to:
 
 1. Stop all older programs that can write, before the download.
-2. After it, run `s7commctl compare marker ./export --manifest plant.json --ip ...`. It is new in this release and only reads.
+2. After it, run `s7commctl compare marker ./export --manifest plant.json --ip ... --block Drive`, with a `--block` for each data block that programs write. It is new in this release and only reads. Its first line says which controller it asked.
 3. Start programs that can write only when it ends with exit code 0.
 
 The steps, and what to do when it does not, are in [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller). If you have loaded such a change before, do this check now. Code that only reads is not concerned.
@@ -26,7 +26,9 @@ The steps, and what to do when it does not, are in [EXAMPLES.md](EXAMPLES.md#aft
 - **The container image `ghcr.io/otfabric/s7commctl:0.18.0`** for Linux on amd64 and arm64: the binary of the release, without root and without a shell. It needs no writable file system and no capability. [docs/container.md](docs/container.md) says how to use it, and how to let clients in: nobody gets in by default, and a client through a published port often has an address of Docker.
   - It has a health check that needs no flag, `docker stop` ends it with 0, and the licences are in it.
   - It is tested and scanned on machines of both kinds before it gets its tag, and has build provenance. A tag is never given to another image, and there is no `latest`.
-- **`compare marker`** reads the layout markers and the lengths of data blocks in a controller, and compares them with those of a project. For each data block it says `equal`, `mismatch`, or `insufficient evidence` when something could not be read or was not told. Exit 0 only when all are equal, and 1 as soon as one is a mismatch, also when another one could not be read. Without a mismatch it is 4, 5 or 6 when a read failed, and 1 when the controller did not tell enough. No exit code is new. It only reads, so it has no `--dangerous`.
+- **`compare marker`** reads the layout markers and the lengths of data blocks in a controller, and compares them with those of a project. For each data block it says `equal`, `mismatch`, or `insufficient evidence` when something could not be read or was not told. Exit 0 only when all that were compared are equal, and 1 as soon as one is a mismatch, also when another one could not be read. Without a mismatch it is 4, 5 or 6 when a read failed, and 1 when the controller did not tell enough. No exit code is new. It only reads, so it has no `--dangerous`.
+  - **Without `--block` it compares the data blocks that have a member `LayoutMarker`, and names all others.** One whose marker was removed from the project is among the others, and does not change the exit code. With `--block` it is an error (exit 3), so a script names each data block that programs write. A `LayoutMarker` that is not a valid marker at the end is an error in both cases.
+  - The first line, and `target` in JSON, say which controller was asked and how, also when the port or the TSAPs came from the environment.
   - Only S7-300 CPUs are recorded telling the length of a data block. Without it the result is `insufficient evidence` also when the marker is equal, and the output says that this is no sign of an old project. Generated code refuses to write there as well.
   - It is about the moment of the read. It does not replace the check that generated code makes before each write, and it does not show that older programs are stopped.
   - It was tried with simulated controllers only.

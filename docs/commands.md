@@ -99,7 +99,7 @@ For the time after a download. [A download can keep the old marker](#s7commctl-g
 
 | It says | That is | Exit code |
 |---|---|---|
-| `equal` | The length and the marker are those of the project | 0 when all are |
+| `equal` | The length and the marker are those of the project | 0 when all that were compared are |
 | `mismatch` | The controller has told something else: another marker, a marker of another version, no marker, or another length. The project from before can still be there. Start no program that writes | 1, also when another data block could not be read |
 | `insufficient evidence` | Something could not be read or was not told, so it is neither of the two | Without a mismatch: 4, 5 or 6 when a read failed, and 1 when the controller only answered that the block is not there, or did not tell its length |
 
@@ -108,16 +108,20 @@ For the time after a download. [A download can keep the old marker](#s7commctl-g
 - **One mismatch decides the exit code.** A read that failed does not hide it, in whatever order the data blocks are. So 4, 5 and 6 say that there is no mismatch in what could be read. They are the code of the first failure, and a script can try again after 4 or 5. The output has each data block.
 - **An answer with too few bytes is a read that failed,** also when the controller says success: `insufficient evidence`, with exit code 6. What came is not compared.
 - **With another project it says mismatch also when nothing is wrong:** a source file (`.db`) does not have all restrictions, and gives another marker than the XML.
-- Without `--block` it takes every data block whose last member is `LayoutMarker`. When the project has no marker for one of them, for example because its offsets are not verified, that is an error before it connects.
-- **What it does not show:** it is about the moment of the read. It does not replace the check that generated code makes before each write, and does not show that older programs are stopped, or which controller this is. It says nothing about safety.
-- `--quiet` prints nothing on stdout. The exit code and the line on stderr stay.
+- **The first line says which controller was asked:** the address, the port, the rack and the slot or the TSAPs, and the proxy, as they were used. Environment variables count too, and with `--auto-rack-slot` it is what was found. JSON has it in `target`.
+- **Without `--block` it takes every data block that has a member `LayoutMarker`,** in whatever letters. When that is no valid marker at the end, or the project has no marker for the block because its offsets are not verified, it is an error before it connects, with exit code 3.
+- **The other data blocks of the project are named,** in the line `Not compared` and in `not_compared` in JSON, and do not change the exit code: most data blocks never had a marker. But one whose marker was removed from the project is among them, and code from before can still write to it. So a script names each data block that programs write with `--block`. One without a marker is then an error, with exit code 3.
+- **All markers are read before the first length is asked for,** so a controller that ends the connection at that question hides no old marker.
+- **What it does not show:** it is about the moment of the read. It does not replace the check that generated code makes before each write, and does not show that older programs are stopped, or that the controller at this address is the one you mean. It says nothing about safety.
+- `--quiet` prints nothing on stdout, and so not which controller was asked or what was not compared. The exit code and the line on stderr stay.
+- When the output cannot be written, the exit code is 10, whatever the result is.
 
 What to do with the result: [After a download](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
 
 | Flag | Type | Meaning |
 |---|---|---|
 | `--auto-rack-slot` | bool | Auto-detect rack/slot [env: S7COMMCTL_AUTO_RACK_SLOT] |
-| `--block` | stringArray | Only this data block; repeatable (default: every one that ends with a LayoutMarker) |
+| `--block` | stringArray | Only this data block; repeatable (default: every one that has a LayoutMarker) |
 | `--brute-rack-slot` | bool | Brute rack 0-3 and slot 0-5 [env: S7COMMCTL_BRUTE_RACK_SLOT] |
 | `--format` | string | Output format: text, json [env: S7COMMCTL_FORMAT] (default "text") |
 | `--ip` | string | S7 device IP address [env: S7COMMCTL_IP] |
@@ -642,7 +646,7 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 
 - **Nothing of the scenario happens before the port is open.** A client that is early, because it tries again and again, can connect before the time zero, and gets its first answer after it.
 - **A client that connects when it has read the line `Listening`** has missed only what the scenario did between the time zero and its first request. How long that is depends on the client and the machine. `serve` does not wait for a client.
-- **The reference for a test is the `timestamp` of `Listening`.** The time zero is never after it, by the clock of the machine. So 5 seconds after it the scenario is at 5 seconds or later, until a simulated restart. The event `ClockStarted` says that the clock runs, and its `timestamp` is when the event was printed: do not count from that one.
+- **The reference for a test is the `timestamp` of `Listening`.** The time zero is never after it, by the clock of the machine. So 5 seconds after it the clock of the scenario is at 5 seconds or later, until a simulated restart. **That is so for the clock only:** the signals are set once in each `cycle` (100 ms when the scenario does not say), so a value can be up to one cycle behind, and more on a machine that is busy. The event `ClockStarted` says that the clock runs, and its `timestamp` is when the event was printed: do not count from that one.
 - **What a client must not miss should not depend on time.** A fault with `"times": 1` and no `until` waits for the request that it is for, however late the client is. One that is there only from `0s` to `10ms` can be over before a client has connected.
 
 ### The end of serve on Windows

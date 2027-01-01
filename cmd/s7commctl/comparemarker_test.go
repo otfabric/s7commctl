@@ -7,8 +7,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,8 @@ import (
 	"github.com/otfabric/go-s7comm/server"
 	"github.com/otfabric/go-s7comm/typed"
 	"github.com/otfabric/go-s7comm/wire"
+
+	"github.com/otfabric/s7commctl/internal/socks5test"
 )
 
 // driveHas is the data block 20 in a simulated controller. The zero value of lengthOf tells no
@@ -111,6 +116,8 @@ func TestCompareMarkerAsGeneratedCode(t *testing.T) {
 	}
 	version := project
 	version[0]++
+	last := project
+	last[4] ^= 1
 	layout := variant(t, `Name="Setpoint" Datatype="Real"`, `Name="Setpoint" Datatype="DInt"`)
 	policy := variant(t, `<Member Name="Enable" Datatype="Bool" />`, `<Member Name="Enable" Datatype="Bool"><AttributeList><BooleanAttribute Name="ExternalWritable" SystemDefined="true">false</BooleanAttribute></AttributeList></Member>`)
 	if layout == project || policy == project || layout == policy {
@@ -129,10 +136,11 @@ func TestCompareMarkerAsGeneratedCode(t *testing.T) {
 		exit           int
 		text           string
 	}{
-		"equal":                  {driveHas{data: marked(30, project), lengthOf: 30}, "equal", "equal", 0, "Drive (DB20): equal\n1 of 1 data block(s) equal, at the moment of the read. This does not replace the check before each write"},
+		"equal":                  {driveHas{data: marked(30, project), lengthOf: 30}, "equal", "equal", 0, "Drive (DB20): equal\n1 of 1 compared data block(s) equal, at the moment of the read. This does not replace the check before each write"},
 		"another layout":         {driveHas{data: marked(30, layout), lengthOf: 30}, "other", "equal", 1, oldProject},
 		"another policy only":    {driveHas{data: marked(30, policy), lengthOf: 30}, "other", "equal", 1, oldProject},
 		"another version":        {driveHas{data: marked(30, version), lengthOf: 30}, "other-version", "equal", 1, oldProject},
+		"another last word":      {driveHas{data: marked(30, last), lengthOf: 30}, "other", "equal", 1, oldProject},
 		"no marker":              {driveHas{data: make([]byte, 30), lengthOf: 30}, "none", "equal", 1, oldProject},
 		"longer":                 {driveHas{data: longer, lengthOf: 32}, "equal", "other", 1, oldProject},
 		"longer, marker at end":  {driveHas{data: marked(32, project), lengthOf: 32}, "none", "other", 1, oldProject},
@@ -202,12 +210,7 @@ func TestCompareMarkerAsGeneratedCode(t *testing.T) {
 
 // Several data blocks: one that is a mismatch decides, and then one that was not read.
 func TestCompareMarkerBlocks(t *testing.T) {
-	second := strings.Replace(readFile(t, driveExport), `<Name>Recipe</Name>`, `<Name>Recipe2</Name>`, 1)
-	drive := second[strings.Index(second, `  <SW.Blocks.GlobalDB ID="0">`):strings.Index(second, `  <SW.Blocks.GlobalDB ID="1">`)]
-	pump := strings.NewReplacer(`ID="0"`, `ID="2"`, "<Name>Drive</Name>", "<Name>Pump</Name>", "<Number>20</Number>", "<Number>22</Number>").Replace(drive)
-	export := filepath.Join(projectDir(t, map[string]string{"Both.xml": strings.Replace(second, "</Document>", pump+"</Document>", 1)}), "Both.xml")
-	manifest := filepath.Join(projectDir(t, map[string]string{"m.json": strings.Replace(readFile(t, driveManifest), `"Drive": {`,
-		`"Pump": {"number": 22, "size": 30, "offsets": {"Setpoint": "0.0", "Enable": "4.0", "Hours": "6.0", "LayoutMarker": "10.0"}}, "Drive": {`, 1)}), "m.json")
+	export, manifest := twoMarked(t, func(member, offsets string) (string, string) { return member, offsets })
 	p, m, err := loadProject([]string{export}, manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -220,13 +223,13 @@ func TestCompareMarkerBlocks(t *testing.T) {
 	command := []string{"compare", "marker", export, "--manifest", manifest, "--ip", "127.0.0.1", "--port", port}
 
 	r := runCLI(t, command...)
-	r.exits(t, 1, "1 of 2 data block(s) equal, 1 insufficient evidence")
-	r.has(t, "Drive (DB20): equal\n", "Pump (DB22): insufficient evidence. ", "1 of 2 data block(s) equal, 1 insufficient evidence, at the moment of the read")
-	runCLI(t, append(command, "--block", "Drive", "--block", "Drive")...).ok(t).has(t, "1 of 1 data block(s) equal")
+	r.exits(t, 1, "1 of 2 compared data block(s) equal, 1 insufficient evidence")
+	r.has(t, "Drive (DB20): equal\n", "Pump (DB22): insufficient evidence. ", "1 of 2 compared data block(s) equal, 1 insufficient evidence, at the moment of the read")
+	runCLI(t, append(command, "--block", "Drive", "--block", "Drive")...).ok(t).has(t, "1 of 1 compared data block(s) equal")
 	if r := runCLI(t, append(command, "--block", "Pump", "--quiet")...); exitCode(r.err) != 1 || r.stdout != "" {
 		t.Errorf("quiet: %v, %q", r.err, r.stdout)
 	}
-	if r := runCLI(t, append(command, "--block", "Drive", "--port", driveHas{data: marked(30, words)}.controller(t), "--quiet")...); exitCode(r.err) != 1 || !strings.Contains(r.err.Error(), "0 of 1 data block(s) equal, 1 insufficient evidence") {
+	if r := runCLI(t, append(command, "--block", "Drive", "--port", driveHas{data: marked(30, words)}.controller(t), "--quiet")...); exitCode(r.err) != 1 || !strings.Contains(r.err.Error(), "0 of 1 compared data block(s) equal, 1 insufficient evidence") {
 		t.Errorf("quiet, and the length is not known: %v", r.err)
 	}
 
@@ -243,9 +246,9 @@ func TestCompareMarkerBlocks(t *testing.T) {
 		"lost":     func(int) fakeReply { return fakeReply{hangUp: true} },
 	}
 	const (
-		mismatch = "0 of 2 data block(s) equal, 1 insufficient evidence, 1 mismatch; not everything could be read"
-		noneIs   = "1 of 2 data block(s) equal, 1 insufficient evidence; not everything could be read"
-		neither  = "0 of 2 data block(s) equal, 2 insufficient evidence; not everything could be read"
+		mismatch = "0 of 2 compared data block(s) equal, 1 insufficient evidence, 1 mismatch; not everything could be read"
+		noneIs   = "1 of 2 compared data block(s) equal, 1 insufficient evidence; not everything could be read"
+		neither  = "0 of 2 compared data block(s) equal, 2 insufficient evidence; not everything could be read"
 	)
 	for _, test := range []struct {
 		first, second string
@@ -257,7 +260,7 @@ func TestCompareMarkerBlocks(t *testing.T) {
 		{"mismatch", "lost", 1, mismatch},
 		{"equal", "refused", 6, noneIs},
 		{"refused", "equal", 6, noneIs},
-		{"equal", "lost", 4, noneIs},
+		{"equal", "lost", 4, neither},
 		{"refused", "lost", 6, neither},
 	} {
 		for _, order := range [][]string{{"Drive", "Pump"}, {"Pump", "Drive"}} {
@@ -318,8 +321,7 @@ func TestCompareMarkerNotRead(t *testing.T) {
 		exit   int
 		reason string
 	}{
-		"the connection ends after the length":       {func(p *fakePLC) { p.dropAfterAnswers = 1 }, "equal", 4, ""},
-		"the connection ends in place of the marker": {gives(fakeReply{hangUp: true}), "equal", 4, ""},
+		"the connection ends in place of the marker": {gives(fakeReply{hangUp: true}), "unknown", 4, ""},
 		"no bytes":             {gives(fakeReply{}), "equal", 6, "no data"},
 		"one byte":             {gives(fakeReply{data: marker[:1]}), "equal", 6, "requested 20, got 1"},
 		"other bytes, too few": {gives(fakeReply{data: make([]byte, 8)}), "equal", 6, "requested 20, got 8"},
@@ -332,7 +334,7 @@ func TestCompareMarkerNotRead(t *testing.T) {
 			p.szl = tellsLength(30)
 			test.plc(p)
 			r := runCLI(t, command(p, "--request-timeout", "300")...)
-			r.exits(t, test.exit, "0 of 1 data block(s) equal, 1 insufficient evidence; not everything could be read")
+			r.exits(t, test.exit, "0 of 1 compared data block(s) equal, 1 insufficient evidence; not everything could be read")
 			block := field(t, r.jsonOut(t), "result", "blocks").([]any)[0].(map[string]any)
 			wantField(t, block, verdictUnknown, "verdict")
 			wantField(t, block, "not-read", "marker")
@@ -356,9 +358,186 @@ func TestCompareMarkerNotRead(t *testing.T) {
 
 	// A number that no data block has: the library refuses it, and nothing is sent.
 	none := markedBlock{typed.Block{Name: "Drive", Number: 70000, Size: 30}, make([]uint32, 5)}
-	if r := none.compareWith(t.Context(), client.New("127.0.0.1")); r.verdict() != verdictUnknown || r.marker != compareNotRead || r.code == 0 {
+	if r := compareMarkers(t.Context(), client.New("127.0.0.1"), []markedBlock{none})[0]; r.verdict() != verdictUnknown || r.marker != compareNotRead || r.markerCode == 0 {
 		t.Errorf("%+v", r)
 	}
+}
+
+// Each of the five words counts, and each bit of it.
+func TestCompareWords(t *testing.T) {
+	want := []uint32{0x53374D02, 2, 3, 4, 5}
+	if got, reason := compareWords(slices.Clone(want), want); got != compareEqual || reason != "" {
+		t.Errorf("%q, %q", got, reason)
+	}
+	for word := range want {
+		for bit := range 32 {
+			found := slices.Clone(want)
+			found[word] ^= 1 << bit
+			if got, reason := compareWords(found, want); got == compareEqual || reason == "" {
+				t.Errorf("word %d, bit %d: %q, %q", word, bit, got, reason)
+			}
+		}
+	}
+}
+
+// twoMarked writes a project with a marker in Drive and in Pump, DB20 and DB22, after change has
+// been at the last member of Pump and at its name in the manifest.
+func twoMarked(t *testing.T, change func(member, offsets string) (string, string)) (export, manifest string) {
+	t.Helper()
+	source := readFile(t, driveExport)
+	drive := source[strings.Index(source, `  <SW.Blocks.GlobalDB ID="0">`):strings.Index(source, `  <SW.Blocks.GlobalDB ID="1">`)]
+	pump := strings.NewReplacer(`ID="0"`, `ID="2"`, "<Name>Drive</Name>", "<Name>Pump</Name>", "<Number>20</Number>", "<Number>22</Number>").Replace(drive)
+	start := strings.Index(pump, `    <Member Name="LayoutMarker"`)
+	end := start + strings.Index(pump[start:], "</Member>\n") + len("</Member>\n")
+	member, offsets := change(pump[start:end], `"size": 30, "offsets": {"Setpoint": "0.0", "Enable": "4.0", "Hours": "6.0", "LayoutMarker": "10.0"}`)
+	pump = pump[:start] + member + pump[end:]
+	export = filepath.Join(projectDir(t, map[string]string{"Both.xml": strings.Replace(source, "</Document>", pump+"</Document>", 1)}), "Both.xml")
+	return export, filepath.Join(projectDir(t, map[string]string{"m.json": strings.Replace(readFile(t, driveManifest), `"Drive": {`, `"Pump": {"number": 22, `+offsets+`}, "Drive": {`, 1)}), "m.json")
+}
+
+// A data block that had a marker is not left out in silence: one whose marker is no valid one is
+// an error, and one without any is named. Old code may still write to both.
+func TestCompareMarkerLeavesNothingOut(t *testing.T) {
+	p, m, err := loadProject([]string{driveExport}, driveManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words, err := gen.Marker(p, m, "Drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := driveHas{data: marked(30, words), lengthOf: 30}.controller(t)
+	for name, test := range map[string]struct {
+		change func(member, offsets string) (string, string)
+		exit   int
+	}{
+		"in other letters": {func(member, offsets string) (string, string) {
+			return strings.Replace(member, "LayoutMarker", "Layoutmarker", 1), strings.Replace(offsets, "LayoutMarker", "Layoutmarker", 1)
+		}, 3},
+		"a member behind it": {func(member, offsets string) (string, string) {
+			return member + `    <Member Name="Extra" Datatype="Int" />` + "\n", `"size": 32, ` + strings.TrimPrefix(strings.Replace(offsets, `"10.0"`, `"10.0", "Extra": "30.0"`, 1), `"size": 30, `)
+		}, 3},
+		"removed": {func(_, offsets string) (string, string) {
+			return "", `"size": 10, ` + strings.TrimPrefix(strings.Replace(offsets, `, "LayoutMarker": "10.0"`, "", 1), `"size": 30, `)
+		}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			export, manifest := twoMarked(t, test.change)
+			command := []string{"compare", "marker", export, "--manifest", manifest, "--ip", "127.0.0.1", "--port", port}
+			// A script that names it always gets the error.
+			runCLI(t, append(command, "--block", "Drive", "--block", "Pump")...).exits(t, 3, "its last member is not LayoutMarker")
+			// Without --block, and with only the other one, it is never missing in silence.
+			r := runCLI(t, command...)
+			if test.exit != 0 {
+				r.exits(t, test.exit, "its last member is not LayoutMarker")
+				command = append(command, "--block", "Drive")
+				r = runCLI(t, command...)
+			}
+			r.ok(t).has(t, "\n1 of 1 compared data block(s) equal, ", "\nNot compared, 2 other data block(s) of the project: Recipe, Pump\n")
+			out := runCLI(t, append(command, "--format", "json")...).ok(t).jsonOut(t)
+			if got := field(t, out, "result", "not_compared").([]any); !slices.Equal(got, []any{"Recipe", "Pump"}) {
+				t.Errorf("not_compared: %v", got)
+			}
+		})
+	}
+
+	// A name in other letters is the same data block, and it has the name of the project.
+	r := runCLI(t, "compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1", "--port", port, "--block", "drive", "--block", "Drive", "--block", "DRIVE").ok(t)
+	r.has(t, "Drive (DB20): equal\n1 of 1 compared data block(s) equal", "Not compared, 1 other data block(s) of the project: Recipe\n")
+}
+
+// The first line and the target in JSON are the way that was used, also when only the
+// environment or the detection knows it.
+func TestCompareMarkerSaysWhichController(t *testing.T) {
+	p := newFakePLC(t)
+	p.admit = func(_, slot int) admission { // the first that is tried is not the one
+		if slot == 2 {
+			return admitOK
+		}
+		return admitNoCOTP
+	}
+	px := socks5test.Start(t)
+	port, _ := net.LookupPort("tcp", p.port)
+	for _, test := range []struct {
+		args   []string
+		want   string
+		target map[string]any
+	}{
+		{[]string{"--rack", "0", "--slot", "2"}, "rack 0, slot 2", map[string]any{"rack": 0., "slot": 2., "proxy": nil}},
+		{[]string{"--auto-rack-slot"}, "rack 0, slot 2 (detected)", map[string]any{"rack": 0., "slot": 2., "proxy": nil}},
+		{[]string{"--rack", "0", "--slot", "2", "--proxy", px.URL()}, "rack 0, slot 2, through " + px.URL(), map[string]any{"rack": 0., "slot": 2., "proxy": px.URL()}},
+		// As from the environment: they win over the rack and the slot, and over the detection.
+		{[]string{"--rack", "0", "--slot", "1", "--auto-rack-slot", "--local-tsap", "256", "--remote-tsap", "0x102"}, "local TSAP 0x0100, remote TSAP 0x0102", map[string]any{"local_tsap": "0x0100", "remote_tsap": "0x0102", "proxy": nil}},
+	} {
+		command := []string{"compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1", "--port", p.port}
+		r := runCLI(t, append(command, test.args...)...)
+		if want := "Controller: 127.0.0.1, port " + p.port + ", " + test.want + "\n"; !strings.HasPrefix(r.stdout, want) {
+			t.Errorf("no %q in %q, %v", want, r.stdout, r.err)
+			continue
+		}
+		test.target["ip"], test.target["port"] = "127.0.0.1", float64(port)
+		if got := field(t, runCLI(t, append(append(command, test.args...), "--format", "json")...).jsonOut(t), "target"); !reflect.DeepEqual(got, any(test.target)) {
+			t.Errorf("target %v, want %v", got, test.target)
+		}
+	}
+}
+
+// Every marker is read before the first question for a length, so a controller that ends the
+// connection at that question hides no old marker.
+func TestCompareMarkerBeforeLengths(t *testing.T) {
+	export, manifest := twoMarked(t, func(member, offsets string) (string, string) { return member, offsets })
+	plc := newFakePLC(t)
+	plc.szl = func(uint16, uint16) fakeReply { return fakeReply{hangUp: true} }
+	plc.read = func(byte, int, int, int) fakeReply {
+		return fakeReply{data: marked(30, [5]uint32{0x53374D02, 1, 2, 3, 4})[10:]}
+	}
+	r := runCLI(t, plc.args("compare", "marker", export, "--manifest", manifest)...)
+	r.exits(t, 1, "0 of 2 compared data block(s) equal, 2 mismatch; not everything could be read")
+	r.has(t, "Drive (DB20): mismatch", "Pump (DB22): mismatch")
+
+	// Without a mismatch the code is that of the first question that failed, which is for a marker.
+	p, m, err := loadProject([]string{export}, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words, err := gen.Marker(p, m, "Drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plc.read = func(_ byte, db, _, _ int) fakeReply {
+		if db == 20 {
+			return fakeReply{data: marked(30, words)[10:]}
+		}
+		return fakeReply{ret: wire.RetCodeAccessFault}
+	}
+	r = runCLI(t, plc.args("compare", "marker", export, "--manifest", manifest)...)
+	r.exits(t, 6, "0 of 2 compared data block(s) equal, 2 insufficient evidence; not everything could be read")
+	r.has(t, "Drive (DB20): insufficient evidence. The marker is equal, and the length is not known.")
+}
+
+// A result that cannot be written is 10, whatever it is.
+func TestCompareMarkerStdoutFails(t *testing.T) {
+	good := variant(t, `<Member Name="Hours"`, `<Member  Name="Hours"`) // the same project
+	for _, words := range [][5]uint32{good, {}} {
+		port := driveHas{data: marked(30, words), lengthOf: 30}.controller(t)
+		for _, format := range []string{"text", "json"} {
+			resetCommands(t.Context())
+			closed, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = closed.Close()
+			old := os.Stdout
+			os.Stdout = closed
+			rootCmd.SetArgs([]string{"compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1", "--port", port, "--format", format})
+			err = rootCmd.ExecuteContext(t.Context())
+			os.Stdout = old
+			if exitCode(err) != 10 {
+				t.Errorf("%s: exit %d, %v", format, exitCode(err), err)
+			}
+		}
+	}
+	resetCommands(t.Context())
 }
 
 // What is wrong is said before anything is sent: nothing listens here.
@@ -379,7 +558,7 @@ func TestCompareMarkerErrors(t *testing.T) {
 		{[]string{driveExport, "--manifest", manifestFile(t, `"Drive": {"offsets": {"Nothing": "0.0"}}`)}, 3, "Nothing"},
 		{[]string{driveExport}, 3, "nothing has confirmed them"},
 		{[]string{filepath.Join(dir, "no.db")}, 3, noSuchFile(t)},
-		{[]string{dir}, 3, "no data block of the project ends with a member LayoutMarker"},
+		{[]string{dir}, 3, "no data block of the project has a member LayoutMarker"},
 	} {
 		runCLI(t, append(append([]string{"compare", "marker"}, closed...), test.args...)...).exits(t, test.exit, test.want)
 	}

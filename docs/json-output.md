@@ -10,7 +10,7 @@ Commands that talk to one PLC print one indented object on stdout:
 
 | Key | Content |
 |---|---|
-| `target` | `ip` and `port`; `scan read-ranges` adds `rack` and `slot` |
+| `target` | `ip` and `port`; `scan read-ranges` adds `rack` and `slot`, and `compare marker` [the way that was used](#compare-marker) |
 | `request` | What was asked for: the connection fields below plus the command's own |
 | `result` | The outcome, per command below. `scan read-ranges` has `summary` and `spans` instead |
 | `error` | Only from `diagnostic` and `list blocks` when they fail: `{"code": "runtime", "message": "..."}`, in place of `result`. The process still exits with the code of the failure |
@@ -157,9 +157,11 @@ Only with `--output` and a file: without it, stdout has the code. `request`: `pa
 
 ### `compare marker`
 
+`target` is the way that was used, also when it came from the environment: `ip`, `port`, `proxy` (null without one), and `rack` and `slot`, or `local_tsap` and `remote_tsap` such as `"0x0100"` when these were given. With `--auto-rack-slot`, `rack` and `slot` are what was found, and those of `request` are not.
+
 `request`: connection fields, `paths`, `blocks` (the names of the data blocks that were compared).
 
-`result`: `verdict` and `blocks`, an array with one object for each data block:
+`result`: `verdict`, `not_compared` (the names of all other data blocks of the project, an empty array when there is none; they do not count in `verdict`) and `blocks`, an array with one object for each data block that was compared:
 
 | Key | Meaning |
 |---|---|
