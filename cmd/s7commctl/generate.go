@@ -166,9 +166,7 @@ func runGenerateGo(_ *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintf(os.Stderr, "not in the code: %s: %s\n", output.Printable(o.Name), output.Printable(o.Why))
 	}
 	notRead := leftOut(p)
-	if n := len(notRead); n > 0 {
-		_, _ = fmt.Fprintf(os.Stderr, "not read: %d part(s) of the files that are no global data block, type or tag, such as instance data blocks and functions; project validate lists them\n", n)
-	}
+	printNotRead(os.Stderr, notRead)
 	if len(c.writable) > 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "warning: writes from generated code are experimental, were tried with simulators only, and are no safety function")
 	}
@@ -200,6 +198,13 @@ func leftOut(p *project.Project) []project.Issue {
 		}
 	}
 	return out
+}
+
+// printNotRead says how many of these parts there are.
+func printNotRead(w io.Writer, parts []project.Issue) {
+	if n := len(parts); n > 0 {
+		_, _ = fmt.Fprintf(w, "not read: %d part(s) of the files that are no global data block, type or tag, such as instance data blocks and functions; project validate lists them\n", n)
+	}
 }
 
 // printJSON is output.PrintJSON with an exit code for a stdout that takes nothing.

@@ -38,8 +38,8 @@ var completionCmd = &cobra.Command{
 	Long: `Generate a shell completion script for bash, zsh, fish or PowerShell; README.md,
 "Shell completion", says where to put it. Commands, flags and the values of the flags
 with a fixed set of them (--area, --type, --format, --confirm, --profile) complete; the
-pcap file of pcap-decode completes .pcap files, and the project and generate commands
-complete the files that TIA Portal exports.`,
+pcap file of pcap-decode completes .pcap files, and the project, generate and serve
+commands complete the files that TIA Portal exports.`,
 	ValidArgs: completionShells,
 	Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -75,6 +75,10 @@ func registerCompletions(root *cobra.Command) {
 			"project inspect --manifest": {"json"},
 
 			"project validate --manifest": {"json"},
+
+			"serve --project":  plcExports,
+			"serve --manifest": {"json"},
+			"serve --scenario": {"json"},
 		},
 		Args: map[string][]string{
 			"generate go": plcExports, "generate marker": plcExports,

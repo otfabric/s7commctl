@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -12,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // run executes the binary named by S7COMMCTL_E2E_BIN (set by make e2e).
@@ -164,5 +167,69 @@ func TestGenerate(t *testing.T) {
 	// What the project forbids stays forbidden, and there is no code.
 	if output, code := run(t, "generate", "go", export, "--manifest", manifest, "--writable", "Drive.Hours"); code != 3 || !strings.Contains(output, "ExternalWritable") {
 		t.Errorf("a restricted value: exit %d\n%s", code, output)
+	}
+}
+
+// From an export to a simulated controller whose values change, a program with generated code
+// that reads it, and the end by a signal.
+func TestServe(t *testing.T) {
+	const dir = "testdata/drive"
+	from := []string{"serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json")}
+	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), append(from, "--scenario", filepath.Join(dir, "scenario.json"), "--listen", "127.0.0.1:0")...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }() // does nothing after Wait
+	lines := bufio.NewScanner(stdout)
+	if !lines.Scan() {
+		t.Fatalf("no output: %v\n%s", lines.Err(), stderr.String())
+	}
+	address, what, _ := strings.Cut(strings.TrimPrefix(lines.Text(), "listening on "), ": ")
+	if !strings.Contains(what, "It is no PLC and not PLCSIM") {
+		t.Errorf("first line %q", lines.Text())
+	}
+
+	if output, code := run(t, "serve", "--check", "--listen", address); code != 0 || output != address+" accepts connections\n" {
+		t.Errorf("check: exit %d\n%s", code, output)
+	}
+	out, err := exec.Command("go", "run", "./"+dir+"/watch", address).CombinedOutput()
+	const want = "the values change, and fit each other\n" +
+		"first write: access denied\n" +
+		"second write: enable true\n" +
+		"write of the generated code: not-sent true\n"
+	if err != nil || string(out) != want {
+		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, want)
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var events strings.Builder
+	for lines.Scan() {
+		events.WriteString(lines.Text() + "\n")
+	}
+	if err := cmd.Wait(); err != nil || time.Since(start) > 9*time.Second {
+		t.Errorf("the end: %v after %v\n%s", err, time.Since(start), stderr.String())
+	}
+	if !strings.Contains(events.String(), ` "not now": refuse`) {
+		t.Errorf("no fault in\n%s", events.String())
+	}
+	if want := "not in the simulated controller: Recipe: no offsets (optimized)"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("no %q in\n%s", want, stderr.String())
+	}
+
+	// Nobody is there any more, and no other address without a word about the clients.
+	if output, code := run(t, "serve", "--check", "--listen", address, "--timeout", "100"); code != 4 {
+		t.Errorf("check after the end: exit %d\n%s", code, output)
+	}
+	if output, code := run(t, append(from, "--listen", "0.0.0.0:0")...); code != 2 || !strings.Contains(output, "--insecure-allow-any-client") {
+		t.Errorf("another address: exit %d\n%s", code, output)
 	}
 }

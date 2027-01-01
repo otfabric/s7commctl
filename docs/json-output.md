@@ -188,6 +188,28 @@ One compact object per line.
 
 `summary` is go-s7comm's `wire.FrameSummary` as it marshals, so its keys are **not** snake_case: `TPDULength`, `COTPType`, `ROSCTR`, `Function`, `ParamLength`, `DataLength`, `ErrorClass`, `ErrorCode`, all numbers.
 
+### `serve`
+
+Every line has `timestamp` (RFC 3339 in UTC) and `event`. Keys that say nothing are left out, except in the first line:
+
+| Key of the first line | Meaning |
+|---|---|
+| `event` | `Listening` |
+| `address` | Where it listens, with the port that it got |
+| `simulated` | Always true: this is no PLC |
+| `data_blocks` | How many a client can reach |
+| `areas` | Those outside the data blocks that it has: `I`, `Q`, `M`, `T`, `C` |
+| `omitted`, `limited`, `zeroed`, `assumed` | Arrays of `name` and `reason`, never null: what of the project is not there; what is there with less; start values that are zero because they are not understood (with `--zero-unknown`); data blocks of which the files do not say whether they are retentive |
+
+| `event` | Is | Keys |
+|---|---|---|
+| `ConnectionOpened`, `ConnectionClosed`, `ConnectionRefused` | A client. One that only looks whether the port is open, as `--check` does, is refused too. Connections that `serve` ends when it ends are not told | `connection`, `remote`, `reason`; `count` when the line is for several |
+| `ItemRefused` | An address that is not there, or a write to a protected data block | `connection`, `remote`, `function`, `address`, `size` in bytes, `reason` |
+| `RequestRefused` | A request that is not served: `not-served`, `malformed`, `too-large` or `no-data` | `connection`, `remote`, `function`, `reason` |
+| `FaultBegan`, `FaultHappened`, `FaultEnded`, `SimulatedRestart`, `CPUStateChanged`, `StepsMissed`, `TaskFailed` | What the scenario did, or could not do: the events of go-s7comm's package [twin](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#EventKind), which can get more | `elapsed` (since the start, or since the last simulated restart, such as `2.5s`), `reason`; `fault`, `task` and `connection` when it is about one |
+
+`serve --check` prints one object: `request.listen` and `result.address`.
+
 ### `version`
 
 `version --json` (or `S7COMMCTL_FORMAT=json`) writes one object without the envelope, keys in this order, every key present:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// Package plcproject opens the exports of a Siemens PLC project for the project
-// commands and compares two of them. It reads files and nothing else.
+// Package plcproject opens the exports of a Siemens PLC project, and what goes with one, for
+// the commands, and compares two of them. It reads files and nothing else.
 package plcproject
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/otfabric/go-s7comm/project"
+	"github.com/otfabric/go-s7comm/twin"
 )
 
 // maxFiles is the most files of one project.
@@ -50,6 +51,23 @@ func LoadManifest(path string) (*project.Manifest, error) {
 		return nil, err
 	}
 	return project.ReadManifest(l.inputs[0])
+}
+
+// LoadScenario reads what the values of a simulated controller do, or returns nil when path
+// is empty.
+func LoadScenario(path string) (*twin.Scenario, error) {
+	if path == "" {
+		return nil, nil
+	}
+	l := loader{room: project.MaxBytes}
+	if err := l.file(path, filepath.Base(path)); err != nil {
+		return nil, err
+	}
+	s, err := twin.ParseScenario(l.inputs[0].Data, twin.ScenarioLimits{})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
 }
 
 type loader struct {

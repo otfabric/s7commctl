@@ -1,6 +1,6 @@
 # A drive, from an export to a program
 
-Written by hand for the end-to-end test of `generate`, in the form of an XML export of TIA Portal. TIA Portal did not make these files, and they describe no real plant.
+Written by hand for the end-to-end tests of `generate` and `serve`, in the form of an XML export of TIA Portal. TIA Portal did not make these files, and they describe no real plant.
 
 | File | Is |
 |---|---|
@@ -8,6 +8,8 @@ Written by hand for the end-to-end test of `generate`, in the form of an XML exp
 | `manifest.json` | The offsets of `Drive`, worked out by hand |
 | `plc/plc.go` | What `generate go` writes. The test compares it |
 | `client/main.go` | A program with that code. It reads and writes a go-s7comm test server on loopback, which has the data block |
+| `scenario.json` | What the values of `Drive` do in `serve`, and a fault |
+| `watch/main.go` | A program with that code. It reads the changing values of `serve` |
 
 After a change, from the root of the repository:
 
