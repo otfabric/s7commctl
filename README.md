@@ -583,7 +583,7 @@ s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 -
 - **Writes need no `--dangerous` here.** That flag protects a controller, and `serve` connects to none: a write of a client changes the memory of this command. A data block that is write-protected as a whole, such as `READ_ONLY`, refuses it; what the project says of single members holds only for generated code. A write that works here is no evidence that a real controller accepts it, or that it is safe.
 - **Generated code that writes** compares the length of the data block first. Only S7-300 CPUs are recorded telling it, so only the simulated S7-300 does. With the other families such a write is refused, and nothing is sent.
 - **In a CI job** take the address from the first line of the `serve` that the job started: EXAMPLES.md has [a script](EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports). `s7commctl serve --check` only waits until something accepts a TCP connection, for example as a health check, and does not know who that is.
-- **The end.** Ctrl-C or SIGTERM ends `serve` with exit 0, within 9 seconds also when something hangs.
+- **The end.** Ctrl-C or SIGTERM ends `serve` with exit 0. When something hangs, such as a stdout that nobody reads, it ends within 9 seconds all the same, and then with exit 10.
 - It has no passwords, no protection levels, no TLS and no S7commPlus.
 
 `serve` is experimental: its output and the format of a scenario can change in a minor release.

@@ -17,7 +17,7 @@ A simulated controller from a TIA Portal project: `serve`, to test a client with
   - It listens on the loopback address. On another one it starts only with `--allow-client` for each client, or with `--insecure-allow-any-client`. Classic S7comm has no authentication, and an IP address is only what the network says.
   - It has no `--dangerous`, because it connects to no PLC: what its clients write is the memory of the command. `write` needs that flag as before, also when it writes to a simulator.
   - `--check` waits until something accepts a TCP connection, for example as a health check. It does not know who that is: EXAMPLES.md has a script for a CI job that takes the address from its own `serve`.
-  - SIGINT and SIGTERM end it with exit 0, within 9 seconds also when something hangs or nobody reads its output. No exit code is new.
+  - SIGINT and SIGTERM end it with exit 0. It ends within 9 seconds also when something hangs: with exit 10 when stdout does not take the last lines or the simulated controller does not end. No exit code is new.
 - EXAMPLES.md has a table of contents.
 
 ### Changed
