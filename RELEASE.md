@@ -2,7 +2,7 @@
 
 ## v0.18.0
 
-**Status:** draft
+**Date:** 2027-01-01
 **Previous release:** v0.17.0
 
 A container image with the simulated controller, for the tests of an S7 client in any language, tests on Windows, an exact start for the scenarios of `serve`, and a command that looks for the new layout marker in the controller after a download. Built on go-s7comm v0.32.0 (was v0.31.0).
