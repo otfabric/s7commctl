@@ -13,7 +13,7 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 | 6 | protocol | The PLC refused the request (for example a write to a write-protected DB, item code `0x03`), or a malformed response or protocol failure |
 | 9 | permission | The operating system refused an operation, for example binding port 102 or reading a file of a project or writing the `--output` of `generate go` |
 | 10 | internal | An output file could not be opened or written; for `project`, `generate` and `compare marker`, stdout takes nothing; for `serve`, stdout takes nothing any more or its reader went away, the scenario cannot go on, or the simulated controller did not end in time |
-| 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end. **After `write` it does not say that nothing was written:** see below |
+| 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end. **After `write` it does not say that nothing was written:** see below. Every command but `serve` also ends with 130 after [a second signal](#a-second-signal) |
 
 `compare marker` is 0 only when every data block that it compared is equal. The output names the others, and a script gives each data block that programs write with `--block`. It is 1 as soon as one is a mismatch, also when another one could not be read. So 4, 5 and 6, the code of the first read that failed, are for a run without a mismatch. When the output cannot be written it is 10, also with a mismatch.
 
@@ -21,16 +21,28 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 
 **A `write` that fails has not always written nothing.** Its error says what is known of the value, with each exit code:
 
-- `outcome unknown`: a request was sent and its answer was not read, for example with 4, 5 or 130.
+- `outcome unknown`: a request was sent, and its answer was not read (4, 5 or 130) or cannot be used (6), such as one that is cut or belongs to another request.
 - `a part of it can be written`: the value needs more than one request, and one of them was refused or not sent.
-- `nothing was written`: an interrupt came before the request.
-- Without one of these, a value of one request was refused, or the error came before it, such as a connection that could not be made.
+- `nothing was written`: the error came before the request, such as an interrupt or a connection that could not be made.
+- Without one of these, nothing was written either: the PLC refused a value of one request (6), or the command was not accepted (2).
 
-After the first two, read the value back before you write again. A script that tries again after 4 or 5 has to do so too.
-
-A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
+After the first two, read the value back before you write again. A script that tries again after 4, 5 or 6 has to do so too, unless the error says otherwise.
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
+
+## A second signal
+
+One signal, such as Ctrl-C, ends a request to a PLC, but not everything that a command can wait for: a stdout that nobody reads, or a named pipe as the `--file` of `pcap-decode` on which nobody writes. **A second one ends the process with 130, whatever it waits for.**
+
+- It counts from one second after the first. Some programs send each signal twice at once, such as `timeout` of GNU, and that must not cut off the end of a `record`.
+- The output can end in the middle of a line, and so can the file of `record`.
+- After `write` the error says `the value was written`, or that the outcome is unknown. Without one of these, no write was sent.
+- `serve` does not need it: it ends within 9 seconds after one signal, also when something hangs, and keeps its exit code.
+- A signal after the command has done its work changes nothing.
+
+## The system ends the process
+
+A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
 
 ## Change in v0.18.0
 
@@ -40,7 +52,8 @@ A process that the system ends has a code of the system: 137 after SIGKILL as a 
 | `read` interrupted | 0, or 1 with `--strict-read`, and the status `transport-error` | 130, no result |
 | `profile`, `fingerprint` or `diagnostic` interrupted between its requests, and `scan read-ranges` during its last read | 0, with a result in which the rest was missing | 130, no result |
 | `write` interrupted at its question | nothing, until somebody pressed Enter | 130 at once, nothing written |
-| The PLC ends the connection in place of an answer: `write`, `diagnostic`, `block info`, `block upload`, and `list db`, `list blocks` and `blocks` for one type | 6 | 4. `write` still says `outcome unknown` |
+| The PLC ends the connection in place of an answer: `write`, `identify`, `fingerprint`, `diagnostic`, `list db`, `list blocks`, `blocks`, `block info` and `block upload` | 6, in some of them only at the last request | 4. `write` still says `outcome unknown` |
+| A second signal while a command waits for something that is no PLC, such as a stdout that nobody reads | nothing, as with the first | 130 |
 
 ## Change in v0.15.0
 

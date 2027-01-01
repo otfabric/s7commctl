@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otfabric/go-cotp"
@@ -150,12 +151,14 @@ func TestLostConnectionIsTransport(t *testing.T) {
 		{"write", "--dangerous", "--force", "--type", "bool", "--bit", "1", "--value", "true"},
 		{"diagnostic"}, {"list", "blocks", "--type", "DB"}, {"list", "db"}, {"blocks", "--type", "DB"},
 		{"block", "info", "--type", "DB", "--number", "1"}, {"block", "upload", "--type", "DB", "--number", "1"},
+		{"identify"}, {"fingerprint"}, {"list", "blocks"}, {"blocks"},
 		{"read", "--strict-read"}, {"compare", "marker", driveExport, "--manifest", driveManifest},
 	} {
 		t.Run(strings.Join(command[:min(len(command), 3)], " "), func(t *testing.T) {
+			at := map[string]int{"identify": 3, "fingerprint": 3, "list blocks": 8, "blocks": 8}[strings.Join(command, " ")] // its last
 			p := newFakePLC(t)
 			p.upload = [][]byte{{1}}
-			p.onRequest, p.hangUpAt = func(int) bool { return true }, 2 // after the setup
+			p.onRequest, p.hangUpAt = func(int) bool { return true }, max(at, 2) // after the setup
 			r := runCLI(t, p.args(command...)...)
 			want := 4
 			if command[0] == "read" {
@@ -169,13 +172,80 @@ func TestLostConnectionIsTransport(t *testing.T) {
 			}
 		})
 	}
-	for _, err := range []error{&cotp.DisconnectError{}, io.EOF, io.ErrUnexpectedEOF, client.ErrNotConnected} {
-		if got := exitCode(ExitRuntime(fmt.Errorf("x: %w", err))); got != 4 {
-			t.Errorf("%v: exit %d", err, got)
+	for err, want := range map[error]int{
+		&cotp.DisconnectError{}: 4, &cotp.DisconnectError{Cause: io.EOF}: 4, client.ErrNotConnected: 4,
+		io.EOF: 6, io.ErrUnexpectedEOF: 6, // of a file
+		errors.Join(cotp.ErrDisconnected, client.ErrProtocolFailure): 6,
+	} {
+		if got := exitCode(ExitRuntime(fmt.Errorf("x: %w", err))); got != want {
+			t.Errorf("%v: exit %d, want %d", err, got, want)
 		}
 	}
-	if got := exitCode(ExitRuntime(errors.Join(io.EOF, client.ErrProtocolFailure))); got != 6 {
-		t.Errorf("a protocol failure: exit %d", got)
+}
+
+// The first signal cancels the work. The second one ends the process, but not within a second of
+// the first, not when the work is done, and not in a command that ends itself.
+func TestSecondSignal(t *testing.T) {
+	const far = time.Hour
+	t.Cleanup(func() { endsItself.Store(false); signalMeanwhile.Store(nil) })
+	for name, test := range map[string]struct {
+		signals []time.Duration // after the start
+		done    time.Duration   // the work, after the start
+		itself  bool
+		more    string
+		ended   time.Duration // 0 is never
+	}{
+		"none":                 {nil, time.Minute, false, "", 0},
+		"one":                  {[]time.Duration{time.Minute}, far, false, "", 0},
+		"two":                  {[]time.Duration{time.Minute, 2 * time.Minute}, far, false, "", 2 * time.Minute},
+		"two in write":         {[]time.Duration{time.Minute, 2 * time.Minute}, far, false, "; the value was written", 2 * time.Minute},
+		"twice at once":        {[]time.Duration{time.Minute, time.Minute}, far, false, "", time.Minute + sameSignal},
+		"twice, and it ends":   {[]time.Duration{time.Minute, time.Minute}, time.Minute + sameSignal/2, false, "", 0},
+		"after the work":       {[]time.Duration{2 * time.Minute, 3 * time.Minute}, time.Minute, false, "", 0},
+		"one after the work":   {[]time.Duration{time.Minute, 3 * time.Minute}, 2 * time.Minute, false, "", 0},
+		"serve ends by itself": {[]time.Duration{time.Minute, 2 * time.Minute, 3 * time.Minute}, far, true, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				endsItself.Store(test.itself)
+				signalMeanwhile.Store(nil)
+				if test.more != "" {
+					signalMeanwhile.Store(new(strings.TrimPrefix(test.more, "; ")))
+				}
+				var w work
+				start := time.Now()
+				var canceled, ended time.Duration
+				signals := make(chan os.Signal, 2)
+				over := make(chan struct{})
+				go func() {
+					defer close(over)
+					w.watch(signals, func() { canceled = time.Since(start) }, func(err error) {
+						ended = time.Since(start)
+						if exitCode(err) != 130 || err.Error() != "ended by a second signal"+test.more {
+							t.Errorf("exit %d, %v", exitCode(err), err)
+						}
+					})
+				}()
+				for _, at := range test.signals {
+					time.AfterFunc(at, func() { signals <- os.Interrupt })
+				}
+				if test.done < far {
+					time.AfterFunc(test.done, w.finish)
+				}
+				time.Sleep(10 * time.Minute)
+				synctest.Wait()
+				if ended != test.ended || len(test.signals) > 0 && canceled != test.signals[0] {
+					t.Errorf("canceled after %v, ended after %v, want %v", canceled, ended, test.ended)
+				}
+				if len(test.signals) == 0 {
+					signals <- os.Interrupt
+				}
+				if ended == 0 {
+					close(signals)
+				}
+				<-over
+			})
+		})
 	}
 }
 

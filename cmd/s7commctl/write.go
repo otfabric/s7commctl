@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -79,17 +80,18 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	c := client.New(writeConfig.IP, opts...)
 
 	if err := c.Connect(cmd.Context()); err != nil {
-		return failedWrite(ExitConnect(fmt.Errorf("connect failed: %w", err)), true)
+		return nothingWritten(ExitConnect(fmt.Errorf("connect failed: %w", err)))
 	}
 	defer func() { _ = c.Close() }()
 
 	if plan.str {
 		if err := checkStringFits(cmd.Context(), c, area, writeConfig); err != nil {
-			return failedWrite(err, true)
+			return nothingWritten(err)
 		}
 	}
 	// The library sends what does not fit in one request in parts.
 	oneRequest := plan.bit >= 0 || len(plan.data) <= (c.ConnectionInfo().PDUSize-wire.WriteVarRequestOverhead)&^1
+	signalMeanwhile.Store(new("the outcome of the write is unknown: read the value back"))
 	if plan.bit >= 0 {
 		err = c.WriteBit(cmd.Context(), model.BitAddress{
 			Area:       area,
@@ -108,6 +110,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return failedWrite(ExitRuntime(fmt.Errorf("write failed: %w", err)), oneRequest)
 	}
+	signalMeanwhile.Store(new("the value was written"))
 
 	if writeConfig.Quiet {
 		return nil
@@ -149,25 +152,50 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// failedWrite adds to the error of a write what the PLC has of the value. The library says so
-// itself when a request was sent and not answered. Otherwise, of more than one request the ones
-// before can be written, whatever the error is. An address that the library refuses, a usage
-// error, comes before all of them. Of a single request an interrupt came before it was sent, and
-// any other error says itself that it was refused.
+// failedWrite adds to the error of a write what the PLC has of the value. Only two kinds of error
+// say that a request changed nothing: one that came before it was sent, and a clear refusal.
+// After every other one it is not known, also when there was an answer that cannot be used. Of
+// more than one request, the ones before can be written.
 func failedWrite(err error, oneRequest bool) error {
-	e, ok := errors.AsType[*ExitError](err)
-	has := ""
 	switch {
-	case !ok || errors.Is(err, client.ErrOutcomeUnknown) || e.Code == codeUsage:
+	case exitCode(err) == codeUsage: // the library refuses the address before the first request
+		return err
+	case errors.Is(err, client.ErrOutcomeUnknown): // the library says so itself
+		return addToError(err, "read the value back")
+	case !refused(err) && !notSent(err):
+		return addToError(err, "outcome unknown: the write request was sent, and its answer cannot be used; read the value back")
 	case !oneRequest:
-		has = "the value needs more than one request, and a part of it can be written: read it back"
-	case errors.Is(err, context.Canceled):
-		has = "nothing was written"
-	}
-	if has == "" {
+		return addToError(err, "the value needs more than one request, and a part of it can be written: read it back")
+	case refused(err):
 		return err
 	}
-	return &ExitError{Code: e.Code, Err: fmt.Errorf("%w; %s", e.Err, has)}
+	return nothingWritten(err)
+}
+
+// refused reports whether the PLC has answered a write with an error of its own, in the header or
+// for the item. An error without a code is one of the library, about an answer it cannot use.
+func refused(err error) bool {
+	e, ok := errors.AsType[*wire.S7Error](err)
+	return ok && !errors.Is(err, client.ErrProtocolFailure) && (e.Class != 0 || e.Code != 0)
+}
+
+// notSent reports whether the library gave up before it sent the request. Otherwise an error of
+// these matches ErrOutcomeUnknown too.
+func notSent(err error) bool {
+	return slices.ContainsFunc([]error{context.Canceled, context.DeadlineExceeded, client.ErrNotConnected, client.ErrClosed, client.ErrNotAllowed, client.ErrRequestExceedsPDU},
+		func(e error) bool { return errors.Is(err, e) })
+}
+
+// nothingWritten is for an error before the write.
+func nothingWritten(err error) error {
+	if exitCode(err) == codeUsage {
+		return err // it is about the command, and says what is wrong
+	}
+	return addToError(err, "nothing was written")
+}
+
+func addToError(err error, text string) error {
+	return &ExitError{Code: exitCode(err), Err: fmt.Errorf("%w; %s", err, text)}
 }
 
 // maxValuePreview is how much of --value the JSON request and the prompt show.

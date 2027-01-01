@@ -15,7 +15,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -412,6 +414,55 @@ func TestServeSignalBeforeListening(t *testing.T) {
 			t.Errorf("%v\n%s\n%.500s", cmd.ProcessState, &out, &stderr)
 		}
 		return
+	}
+}
+
+// A stdout that nobody reads any more holds pcap-decode, and a signal alone does not change that.
+// A second one ends it, with 130.
+func TestSecondSignalEndsWhatHangs(t *testing.T) {
+	// A capture with more lines of output than a pipe takes. Each is the same frame without data.
+	capture := []byte{0xD4, 0xC3, 0xB2, 0xA1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0, 0}
+	tpkt := []byte{3, 0, 0, 7, 2, 0xF0, 0x80}
+	packet := slices.Concat(
+		make([]byte, 12), []byte{8, 0}, // Ethernet
+		[]byte{0x45, 0, 0, byte(40 + len(tpkt)), 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2},
+		[]byte{0xC3, 0x50, 0, 102, 0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0x10, 0, 0, 0, 0, 0, 0}, tpkt)
+	size := byte(len(packet))
+	for range 20000 {
+		capture = append(append(capture, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, 0, 0, size, 0, 0, 0), packet...)
+	}
+	file := filepath.Join(t.TempDir(), "long.pcap")
+	if err := os.WriteFile(file, capture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w := pipe(t)
+	var stderr bytes.Buffer
+	cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "pcap-decode", "--file", file))
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1)); err != nil { // it is at work now, and nobody reads on
+		t.Error(err)
+	}
+	// Not once only: the system can make one of two signals when the process did not take the first.
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	asking.Go(func() {
+		for {
+			_ = askToEnd(cmd)
+			select {
+			case <-stop:
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	})
+	code := ends(t, cmd)
+	close(stop)
+	asking.Wait()
+	if code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal" {
+		t.Errorf("exit %d, want 130\n%s", code, &stderr)
 	}
 }
 

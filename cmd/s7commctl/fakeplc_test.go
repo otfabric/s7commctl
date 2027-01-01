@@ -81,6 +81,9 @@ type fakePLC struct {
 	// hangUpAt is the number of the request, as onRequest has it, in place of whose answer the
 	// PLC ends the connection. It needs an onRequest. 0 is none.
 	hangUpAt int
+	// mangle, when not nil, changes the S7 message of the answer to a request with that number,
+	// after the PLC has done what it asks for. It needs an onRequest.
+	mangle func(n int, resp []byte) []byte
 
 	done     chan struct{} // closed by stop
 	stopOnce sync.Once
@@ -282,6 +285,9 @@ func (p *fakePLC) serve(conn net.Conn) {
 			}
 			if n == p.hangUpAt {
 				return
+			}
+			if p.mangle != nil {
+				resp = p.mangle(n, resp)
 			}
 		}
 		if slow && !p.waitSlowAnswer() {

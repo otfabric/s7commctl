@@ -122,6 +122,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// Without this a write to a stdout that nobody reads any more ends the process at once,
 	// with the twin still there. Now it is an error, also for stderr and until the end.
 	signal.Ignore(syscall.SIGPIPE)
+	endsItself.Store(true) // so that a second signal does not cut off its end
 	return late(serveOrCheck(cmd, serveConf))
 }
 

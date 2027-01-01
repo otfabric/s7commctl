@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,17 +63,69 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 }
 
-// Execute runs the CLI until it finishes or SIGINT or SIGTERM cancels it.
+// Execute runs the CLI until it finishes or SIGINT or SIGTERM cancels it. A second signal ends
+// the process at once: a command can wait for something that no context ends, such as a stdout
+// that nobody reads.
 func Execute() {
 	// First of all: a signal before this ends the process by itself.
 	// Nothing gives the signals back: one that comes after the command has done its work must
 	// not end the process as if it had not.
-	ctx, _ := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(context.Background())
+	var work work
+	go work.watch(signals, cancel, func(err error) {
+		printError(ctx, os.Stderr, err)
+		os.Exit(exitCode(err))
+	})
 	registerCompletions(rootCmd)
 	err := rootCmd.ExecuteContext(ctx)
+	work.finish()
 	if err != nil {
 		printError(ctx, os.Stderr, err)
 		os.Exit(exitCode(err))
+	}
+}
+
+// endsItself is set by a command that ends within a bound after one signal, whatever hangs.
+var endsItself atomic.Bool
+
+// signalMeanwhile is what somebody has to know when a second signal ends the command now.
+var signalMeanwhile atomic.Pointer[string]
+
+// work is what a command does, and either it is done or a second signal ends it.
+type work struct{ over atomic.Bool }
+
+// finish says that the work is done. When a second signal was first, it does not return: the
+// process ends.
+func (w *work) finish() {
+	if w.over.Swap(true) {
+		select {}
+	}
+}
+
+// sameSignal is how long a second signal waits for the work after the first one. Some programs
+// send each signal twice at once, such as timeout of GNU: to the process, and to its group. That
+// must not cut off the end of a command that one signal ends well.
+const sameSignal = time.Second
+
+// watch calls cancel for the first signal, and end for the second one when the work is not done
+// and the command does not end itself.
+func (w *work) watch(signals <-chan os.Signal, cancel func(), end func(error)) {
+	<-signals
+	first := time.Now()
+	cancel()
+	for range signals {
+		time.Sleep(sameSignal - time.Since(first))
+		if endsItself.Load() || w.over.Swap(true) {
+			continue
+		}
+		text := "ended by a second signal"
+		if more := signalMeanwhile.Load(); more != nil {
+			text += "; " + *more
+		}
+		end(&ExitError{Code: codeInterrupted, Err: errors.New(text)})
+		return
 	}
 }
 

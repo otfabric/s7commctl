@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 
@@ -104,8 +103,8 @@ func classify(err error, def int) int {
 		errors.Is(err, wire.ErrInvalidDataLength):
 		return codeProtocol
 	case errors.Is(err, client.ErrNotConnected), errors.As(err, &oe), errors.As(err, &ne),
-		// The PLC, or something on the way, ended the connection.
-		errors.Is(err, cotp.ErrDisconnected), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		// The PLC, or something on the way, ended the connection. io.EOF alone can be that of a file.
+		errors.Is(err, cotp.ErrDisconnected):
 		return codeTransport
 	case errors.As(err, &pe):
 		return codeInternal
