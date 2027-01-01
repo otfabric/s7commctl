@@ -164,8 +164,8 @@ Only with `--output` and a file: without it, stdout has the code. `request`: `pa
 | Key | Meaning |
 |---|---|
 | `block`, `number` | Its name and number in the project |
-| `verdict` | `equal`, `mismatch` or `insufficient evidence`. That of `result` is `mismatch` when one data block is, and `equal` only when all are |
-| `marker` | `equal`; `other`, `other-version` or `none` (a mismatch); `not-there`, `refused` or `not-read` (no evidence). `not-there` is also a data block that is shorter |
+| `verdict` | `equal`, `mismatch` or `insufficient evidence`. That of `result` is `mismatch` when one data block is, also when another one could not be read, and `equal` only when all are. With `mismatch` the exit code is 1 |
+| `marker` | `equal`; `other`, `other-version` or `none` (a mismatch); `not-there`, `refused` or `not-read` (no evidence). `not-there` is also a data block that is shorter, and `not-read` also an answer with too few bytes |
 | `length` | `equal`, `other` (a mismatch), or `unknown`: the controller did not tell it, or its answer can mean both |
 | `marker_reason`, `length_reason` | Why it is not equal (string, for people), null when it is |
 | `project_marker`, `controller_marker` | The five values, such as `"16#53374D02"`. `controller_marker` is null when it was not read |

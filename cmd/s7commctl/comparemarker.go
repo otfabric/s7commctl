@@ -59,9 +59,9 @@ For each block it says one of these:
 Only S7-300 CPUs are recorded telling the length of a data block. What an S7-1200 or S7-1500
 tells is not known.
 
-The exit code is 0 only when all are equal. It is 1 for a mismatch, and for insufficient
-evidence where the controller answered that the block is not there or did not tell the length. It
-is 4, 5 or 6 when something could not be read for another reason.
+The exit code is 0 only when all are equal. It is 1 as soon as one data block is a mismatch, also
+when another one could not be read. Without a mismatch it is 4, 5 or 6 when something could not be
+read, and 1 when the controller only answered that a block is not there, or did not tell a length.
 
 The result is about the moment of the read, so run it after each download. It does not replace
 the check that generated code makes before each write. It does not show that older programs are
@@ -240,6 +240,8 @@ func (b markedBlock) compareWith(ctx context.Context, c *client.Client) markerRe
 		r.length, r.lengthReason, r.code = compareUnknown, typedText(err), classify(err, 0)
 	}
 
+	// A read without an error has all the bytes that were asked for: fewer are a short or an empty
+	// read, and more are a protocol failure. So what came of them is never compared.
 	size := 4 * len(b.words)
 	res, err := c.ReadDB(ctx, b.block.Number, b.block.Size-size, size)
 	if err == nil {
@@ -286,19 +288,24 @@ func compareWords(found, want []uint32) (result, reason string) {
 	return compareOther, "the marker of another layout, or of one with other restrictions"
 }
 
-// compareMarkerExit is the exit code. What could not be read comes before what is not equal:
-// the comparison is not complete then.
+// compareMarkerExit is the exit code. A mismatch comes before what could not be read: it is known,
+// and another try does not take it away. Without one it is the code of the first failure.
 func compareMarkerExit(results []markerResult) error {
 	verdict, text := verdictOf(results)
+	if verdict == verdictEqual {
+		return nil
+	}
+	code := 0
 	for _, r := range results {
-		if r.code != 0 {
-			return &ExitError{Code: r.code, Err: errors.New(text + "; not everything could be read")}
-		}
+		code = cmp.Or(code, r.code)
 	}
-	if verdict != verdictEqual {
-		return ExitOperation(errors.New(text))
+	if code != 0 {
+		text += "; not everything could be read"
 	}
-	return nil
+	if verdict == verdictMismatch || code == 0 {
+		code = codeFindings
+	}
+	return &ExitError{Code: code, Err: errors.New(text)}
 }
 
 func markerWords(words []uint32) []string {

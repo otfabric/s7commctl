@@ -15,7 +15,7 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 | 10 | internal | An output file could not be opened or written; for `serve`, stdout takes nothing any more or its reader went away, the scenario cannot go on, or the simulated controller did not end in time |
 | 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end |
 
-`compare marker` is 0 only when every data block is equal. When a marker or a length could not be read, it has the code of the first failure (4, 5 or 6), also when another data block is a mismatch: the comparison is not complete then.
+`compare marker` is 0 only when every data block is equal. It is 1 as soon as one is a mismatch, also when another one could not be read. So 4, 5 and 6, the code of the first read that failed, are for a run without a mismatch.
 
 `diagnostic` has the code of the diagnostic buffer. When only the CPU state or the protection level cannot be read, it is 0 and the output has the reason; when the buffer cannot, it is 4, 5 or 6, also when the output has the other two.
 

@@ -140,7 +140,7 @@ func TestCompareMarkerAsGeneratedCode(t *testing.T) {
 		"shorter, not told":      {driveHas{data: marked(28, project)}, "not-there", "unknown", 1, notRead},
 		"not there":              {driveHas{}, "not-there", "unknown", 1, notRead},
 		"refused":                {driveHas{data: marked(30, project), lengthOf: 30, read: wire.RetCodeAccessFault}, "refused", "equal", 6, notRead + "  marker: access denied"},
-		"refused, longer":        {driveHas{data: longer, lengthOf: 32, read: wire.RetCodeAccessFault}, "refused", "other", 6, oldProject},
+		"refused, longer":        {driveHas{data: longer, lengthOf: 32, read: wire.RetCodeAccessFault}, "refused", "other", 1, oldProject},
 		"length not told":        {driveHas{data: marked(30, project)}, "equal", "unknown", 1, noSign},
 		"another, and not told":  {driveHas{data: marked(30, layout)}, "other", "unknown", 1, oldProject},
 		"no marker and not told": {driveHas{data: make([]byte, 30)}, "none", "unknown", 1, oldProject},
@@ -200,7 +200,7 @@ func TestCompareMarkerAsGeneratedCode(t *testing.T) {
 	}
 }
 
-// Several data blocks: the worst one decides, and what was not read comes first.
+// Several data blocks: one that is a mismatch decides, and then one that was not read.
 func TestCompareMarkerBlocks(t *testing.T) {
 	second := strings.Replace(readFile(t, driveExport), `<Name>Recipe</Name>`, `<Name>Recipe2</Name>`, 1)
 	drive := second[strings.Index(second, `  <SW.Blocks.GlobalDB ID="0">`):strings.Index(second, `  <SW.Blocks.GlobalDB ID="1">`)]
@@ -223,54 +223,133 @@ func TestCompareMarkerBlocks(t *testing.T) {
 	r.exits(t, 1, "1 of 2 data block(s) equal, 1 insufficient evidence")
 	r.has(t, "Drive (DB20): equal\n", "Pump (DB22): insufficient evidence. ", "1 of 2 data block(s) equal, 1 insufficient evidence, at the moment of the read")
 	runCLI(t, append(command, "--block", "Drive", "--block", "Drive")...).ok(t).has(t, "1 of 1 data block(s) equal")
-	// The second one is asked on a connection that is gone. The code is that of the first.
-	lost := newFakePLC(t)
-	lost.read = func(byte, int, int, int) fakeReply { return fakeReply{hangUp: true} }
-	r = runCLI(t, append(command, "--port", lost.port)...)
-	r.exits(t, 4, "0 of 2 data block(s) equal, 1 insufficient evidence, 1 mismatch; not everything could be read")
-	r.has(t, "Pump (DB22): insufficient evidence. The marker could not be read: start no program that writes\n  marker: ")
 	if r := runCLI(t, append(command, "--block", "Pump", "--quiet")...); exitCode(r.err) != 1 || r.stdout != "" {
 		t.Errorf("quiet: %v, %q", r.err, r.stdout)
 	}
 	if r := runCLI(t, append(command, "--block", "Drive", "--port", driveHas{data: marked(30, words)}.controller(t), "--quiet")...); exitCode(r.err) != 1 || !strings.Contains(r.err.Error(), "0 of 1 data block(s) equal, 1 insufficient evidence") {
 		t.Errorf("quiet, and the length is not known: %v", r.err)
 	}
+
+	// A mismatch gives 1 in both orders, and only without one a failed read gives its own code.
+	pumpWords, err := gen.Marker(p, m, "Pump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := map[int][]byte{20: marked(30, words)[10:], 22: marked(30, pumpWords)[10:]}
+	answers := map[string]func(db int) fakeReply{
+		"equal":    func(db int) fakeReply { return fakeReply{data: good[db]} },
+		"mismatch": func(int) fakeReply { return fakeReply{data: make([]byte, 20)} },
+		"refused":  func(int) fakeReply { return fakeReply{ret: wire.RetCodeAccessFault} },
+		"lost":     func(int) fakeReply { return fakeReply{hangUp: true} },
+	}
+	const (
+		mismatch = "0 of 2 data block(s) equal, 1 insufficient evidence, 1 mismatch; not everything could be read"
+		noneIs   = "1 of 2 data block(s) equal, 1 insufficient evidence; not everything could be read"
+		neither  = "0 of 2 data block(s) equal, 2 insufficient evidence; not everything could be read"
+	)
+	for _, test := range []struct {
+		first, second string
+		exit          int
+		want          string
+	}{
+		{"mismatch", "refused", 1, mismatch},
+		{"refused", "mismatch", 1, mismatch},
+		{"mismatch", "lost", 1, mismatch},
+		{"equal", "refused", 6, noneIs},
+		{"refused", "equal", 6, noneIs},
+		{"equal", "lost", 4, noneIs},
+		{"refused", "lost", 6, neither},
+	} {
+		for _, order := range [][]string{{"Drive", "Pump"}, {"Pump", "Drive"}} {
+			t.Run(test.first+", "+test.second+", "+order[0]+" first", func(t *testing.T) {
+				plc := newFakePLC(t)
+				plc.szl = tellsLength(30)
+				number := map[string]int{"Drive": 20, "Pump": 22}[order[0]]
+				plc.read = func(_ byte, db, _, _ int) fakeReply {
+					if db == number {
+						return answers[test.first](db)
+					}
+					return answers[test.second](db)
+				}
+				r := runCLI(t, append(command, "--port", plc.port, "--block", order[0], "--block", order[1], "--format", "json")...)
+				r.exits(t, test.exit, test.want)
+				verdict := verdictUnknown
+				if test.exit == 1 {
+					verdict = verdictMismatch
+				}
+				wantField(t, r.jsonOut(t), verdict, "result", "verdict")
+			})
+		}
+	}
 }
 
-// A connection that is lost, a controller that does not answer, and one that answers with too
-// little: the marker was not read, and that is no marker that is equal or another one.
+// tellsLength answers the question for a data block with its length.
+func tellsLength(size int) func(id, index uint16) fakeReply {
+	return func(id, index uint16) fakeReply {
+		if id == wire.SZLBlockInfo {
+			return fakeReply{data: blockInfo(int(index), 100, 20, size)}
+		}
+		return defaultSZL(id, index)
+	}
+}
+
+// A connection that is lost, a controller that does not answer, and one that says success and
+// gives too little or too much: the marker was not read. That is no marker that is equal and no
+// other one, whatever the bytes are.
 func TestCompareMarkerNotRead(t *testing.T) {
 	command := func(p *fakePLC, more ...string) []string {
 		return append(p.args("compare", "marker", driveExport, "--manifest", driveManifest, "--format", "json"), more...)
 	}
+	gives := func(reply fakeReply) func(p *fakePLC) {
+		return func(p *fakePLC) { p.read = func(byte, int, int, int) fakeReply { return reply } }
+	}
+	p, m, err := loadProject([]string{driveExport}, driveManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words, err := gen.Marker(p, m, "Drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := marked(30, words)[10:]
 	for name, test := range map[string]struct {
 		plc    func(p *fakePLC)
 		length string
 		exit   int
+		reason string
 	}{
-		"the connection is lost": {func(p *fakePLC) { p.read = func(byte, int, int, int) fakeReply { return fakeReply{hangUp: true} } }, "other", 4},
-		"too few bytes": {func(p *fakePLC) {
-			p.read = func(byte, int, int, int) fakeReply { return fakeReply{data: make([]byte, 8)} }
-		}, "other", 6},
-		"no answer in time": {func(p *fakePLC) { p.slowAnswer = time.Minute }, "unknown", 5},
+		"the connection ends after the length":       {func(p *fakePLC) { p.dropAfterAnswers = 1 }, "equal", 4, ""},
+		"the connection ends in place of the marker": {gives(fakeReply{hangUp: true}), "equal", 4, ""},
+		"no bytes":             {gives(fakeReply{}), "equal", 6, "no data"},
+		"one byte":             {gives(fakeReply{data: marker[:1]}), "equal", 6, "requested 20, got 1"},
+		"other bytes, too few": {gives(fakeReply{data: make([]byte, 8)}), "equal", 6, "requested 20, got 8"},
+		"one byte too few":     {gives(fakeReply{data: marker[:19]}), "equal", 6, "requested 20, got 19"},
+		"one byte too many":    {gives(fakeReply{data: append(marker[:20:20], 0)}), "equal", 6, "21 bytes for 20 requested"},
+		"no answer in time":    {func(p *fakePLC) { p.slowAnswer = time.Minute }, "unknown", 5, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newFakePLC(t)
+			p.szl = tellsLength(30)
 			test.plc(p)
 			r := runCLI(t, command(p, "--request-timeout", "300")...)
-			if exitCode(r.err) != test.exit || !strings.Contains(r.err.Error(), "not everything could be read") {
-				t.Errorf("exit %d, want %d: %v", exitCode(r.err), test.exit, r.err)
-			}
+			r.exits(t, test.exit, "0 of 1 data block(s) equal, 1 insufficient evidence; not everything could be read")
 			block := field(t, r.jsonOut(t), "result", "blocks").([]any)[0].(map[string]any)
+			wantField(t, block, verdictUnknown, "verdict")
 			wantField(t, block, "not-read", "marker")
 			wantField(t, block, test.length, "length")
+			if reason, _ := field(t, block, "marker_reason").(string); reason == "" || !strings.Contains(reason, test.reason) {
+				t.Errorf("no %q in %q", test.reason, reason)
+			}
+			if found := field(t, block, "controller_marker"); found != nil {
+				t.Errorf("controller_marker: %v", found)
+			}
 		})
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	p := newFakePLC(t)
-	p.read = func(byte, int, int, int) fakeReply { cancel(); return fakeReply{hangUp: true} }
-	if r := runCLIContext(t, ctx, command(p)...); exitCode(r.err) != 130 || r.stdout != "" {
+	plc := newFakePLC(t)
+	plc.read = func(byte, int, int, int) fakeReply { cancel(); return fakeReply{hangUp: true} }
+	if r := runCLIContext(t, ctx, command(plc)...); exitCode(r.err) != 130 || r.stdout != "" {
 		t.Errorf("interrupted: %v, %q", r.err, r.stdout)
 	}
 	runCLI(t, "compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1", "--port", closedPort(t)).exits(t, 4, "connect failed")

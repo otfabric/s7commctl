@@ -61,6 +61,9 @@ type fakePLC struct {
 	// dropAfterReads closes the connection once it has answered this many
 	// Read Var requests (0: never), as a PLC that goes away does.
 	dropAfterReads int
+	// dropAfterAnswers is the same for the requests of every kind after Setup
+	// Communication, on each connection.
+	dropAfterAnswers int
 	// slowAnswer, when positive, is how long the PLC takes to answer request
 	// number slowRequest after Setup Communication on each connection (0 or 1:
 	// the first), as a busy PLC does; the others are answered at once. A
@@ -270,6 +273,9 @@ func (p *fakePLC) serve(conn net.Conn) {
 			p.mu.Lock()
 			p.slowAnswers++
 			p.mu.Unlock()
+		}
+		if p.dropAfterAnswers > 0 && requests >= p.dropAfterAnswers {
+			return
 		}
 		if p.dropAfterReads > 0 && !h.ROSCTR.IsUserdata() && param[0] == wire.FuncReadVar {
 			p.mu.Lock()

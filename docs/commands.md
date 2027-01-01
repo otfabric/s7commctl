@@ -100,12 +100,13 @@ For the time after a download. [A download can keep the old marker](#s7commctl-g
 | It says | That is | Exit code |
 |---|---|---|
 | `equal` | The length and the marker are those of the project | 0 when all are |
-| `mismatch` | The controller has told something else: another marker, a marker of another version, no marker, or another length. The project from before can still be there. Start no program that writes | 1 |
-| `insufficient evidence` | Something could not be read or was not told, so it is neither of the two | 1 when the controller answered that the block is not there, or did not tell its length; otherwise 4, 5 or 6 |
+| `mismatch` | The controller has told something else: another marker, a marker of another version, no marker, or another length. The project from before can still be there. Start no program that writes | 1, also when another data block could not be read |
+| `insufficient evidence` | Something could not be read or was not told, so it is neither of the two | Without a mismatch: 4, 5 or 6 when a read failed, and 1 when the controller only answered that the block is not there, or did not tell its length |
 
 - **It only reads,** so there is no `--dangerous`.
 - **When the marker is equal and only the length is not known,** the text says so, and JSON has `"marker": "equal"` and `"length": "unknown"`. This is no sign of an old project. Generated code refuses to write there as well. Only S7-300 CPUs are recorded telling the length, and what an S7-1200 or S7-1500 tells is not known.
-- **When something could not be read,** the exit code is that of the first failure, also when another data block is a mismatch: the comparison is not complete then. The output has each data block.
+- **One mismatch decides the exit code.** A read that failed does not hide it, in whatever order the data blocks are. So 4, 5 and 6 say that there is no mismatch in what could be read. They are the code of the first failure, and a script can try again after 4 or 5. The output has each data block.
+- **An answer with too few bytes is a read that failed,** also when the controller says success: `insufficient evidence`, with exit code 6. What came is not compared.
 - **With another project it says mismatch also when nothing is wrong:** a source file (`.db`) does not have all restrictions, and gives another marker than the XML.
 - Without `--block` it takes every data block whose last member is `LayoutMarker`. When the project has no marker for one of them, for example because its offsets are not verified, that is an error before it connects.
 - **What it does not show:** it is about the moment of the read. It does not replace the check that generated code makes before each write, and does not show that older programs are stopped, or which controller this is. It says nothing about safety.

@@ -638,7 +638,7 @@ A new marker in the project stops an older program only when it is in the contro
 4. **On a mismatch,** the data block did not get its start values. Somebody who knows the process decides how and when it gets them, because that can reset other values and stop the CPU. Then compare again.
 5. **On `insufficient evidence`** something could not be read or was not told, and the next lines say what. When the marker is equal and only the length is not known, this is no sign of an old project. Generated code refuses to write there as well, because it asks for the length before each write. Only S7-300 CPUs are recorded telling it.
 
-In a script, stop on every exit code but 0. What was found is in the JSON output:
+In a script, stop on every exit code but 0. One mismatch gives 1, also when another data block could not be read, so a script that tries again after 4 or 5 does not pass over it. What was found is in the JSON output:
 
 ```bash
 s7commctl compare marker ./export --manifest plant.json --ip 192.168.0.1 --format json > marker.json || echo "start no program that writes" >&2
