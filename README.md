@@ -530,7 +530,9 @@ speed, err := plc.MotorSpeed.Read(ctx, c) // c is a *client.Client, speed a floa
 **Code that writes** is experimental too, was tried with simulators only, and is not for production. It is no safety function and replaces no interlock in the PLC. `generate go` writes to no PLC; it decides what a program could write:
 
 1. The data block is in an export in XML, belongs to no safety program, has standard access, and ends with the member `LayoutMarker : Array[0..4] of DWord`. A manifest has its number and its offsets.
-2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal, load the block and export it again. Do so after each change of the block or of who may write to it.
+2. `s7commctl generate marker ./export --manifest plant.json --block Drive` shows the five start values of that member. Enter them in TIA Portal and export the block again. Do so after each change of the block or of who may write to it. **Then somebody has to check that they are in the controller,** because a download can keep the old ones:
+   - Before the download, stop every older program that can write. A new marker in the project does not stop it, only one in the controller does.
+   - After the download, read the marker in the controller and compare it with the one of the project. Start programs that can write only when all five values are equal. [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller) has the two commands, and what to do when they are not.
 3. `s7commctl generate go ./export --manifest plant.json --writable Drive.Setpoint --output plc/plc.go` names each value to write, one by one. A value that the project forbids is an error, and there is no code. No flag gets around that.
 4. The program permits each write in a function of its own, and the code compares the length and the marker of the block with those in the PLC before it. What that shows and what it cannot is in go-s7comm's [API.md](https://github.com/otfabric/go-s7comm/blob/main/API.md#writes-from-generated-code).
 

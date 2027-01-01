@@ -9,6 +9,18 @@ A container image with the simulated controller, for the tests of an S7 client i
 
 **`serve` is a simulator and no PLC,** in the image too. Nothing in this release was compared with a physical controller.
 
+### If you use code from `generate go --writable` (v0.16.0 or later), read this first
+
+**A download can leave the old marker in the controller, and then an older program still writes,** although the data block or the permissions in the project have changed. The documents of v0.16.0 and v0.17.0 said to enter a new marker after each change, and not that somebody has to check that it arrived. This concerns code that is in use already, and updating s7commctl does not change it.
+
+After each change of a data block that such a program writes to:
+
+1. Stop all older programs that can write, before the download.
+2. After it, compare the five values of `generate marker` with those that `read` gives from the controller.
+3. Start programs that can write only when all five are equal.
+
+The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller). If you have loaded such a change before, do this check now. Code that only reads is not concerned.
+
 ### Added
 
 - **The container image `ghcr.io/otfabric/s7commctl:0.18.0`** for Linux on amd64 and arm64: the binary of the release, without root and without a shell. It needs no writable file system and no capability. [docs/container.md](docs/container.md) says how to use it, and how to let clients in: nobody gets in by default, and a client through a published port often has an address of Docker.
@@ -23,6 +35,7 @@ A container image with the simulated controller, for the tests of an S7 client i
 
 ### Fixed
 
+- **The documents and the help of `generate marker`** say that a download can keep the old marker, and how to check it: see above.
 - **`diagnostic` says why the CPU state is not known,** in `cpu_state_error` in JSON and in the text. Before, it was `UNKNOWN` without a reason. `cpu_state` stays a string and the exit code stays 0.
 - **`diagnostic` shows the CPU state and the protection level also when the PLC refuses the diagnostic buffer:** in text before the error, and in JSON in `known`. Before, there was only the error. The exit code is that of the error, as before.
 - **A wrong limit in the notes of v0.17.0:** a fault of a scenario for an area that the project does not have does happen. A client that asks for that area gets the fault in place of the code `0x0A`, and it counts for `after` and `times`. Only the text was wrong, and `serve` is the same.

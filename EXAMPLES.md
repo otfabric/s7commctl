@@ -611,6 +611,22 @@ Start values of LayoutMarker in Drive:
   LayoutMarker[4]  16#B07FC490
 ```
 
+### After a download: is the new marker in the controller?
+
+A new marker in the project stops an older program only when it is in the controller too, and a download can keep the old one. Siemens describes that the actual values of a data block stay when it is loaded in RUN with the same structure, and the retentive ones also in STOP. The older program then finds the marker that it was made with, and writes.
+
+1. **Before the download,** stop every program that was made from the project before and can write.
+2. **After it,** read the marker in the controller. It is the last 20 bytes of the data block, so the offset is its length less 20: here 30 bytes, and 10.
+
+   ```bash
+   s7commctl read --ip 192.168.0.1 --rack 0 --slot 1 --db 20 --offset 10 --size 20 --type dword
+   ```
+
+3. **Compare all five values** with those of `generate marker` above. `read` has them in hexadecimal in brackets. Look at the values and not at the exit code, which is 0 also when the PLC refuses the read.
+4. **Start programs that can write only when all five are equal.** If not, the data block did not get its start values. Somebody who knows the process decides how and when it gets them, because that can reset other values and stop the CPU. Then read again.
+
+This shows the marker at the moment of the read, so do it after each download. Why, and what Siemens says: [ADR 0004 of go-s7comm](https://github.com/otfabric/go-s7comm/blob/main/docs/adr/0004-writes-from-generated-code.md).
+
 ---
 
 ## Record (periodic reads to file)

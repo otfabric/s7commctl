@@ -229,7 +229,11 @@ Show the start values of the layout marker of a data block
 
 `s7commctl generate marker PATH...`
 
-The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them. Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
+The five start values are for the member `LayoutMarker : Array[0..4] of DWord`, with which a data block with values to write ends. They stand for its layout and for the restrictions that the project has on writes to it. A person enters them in TIA Portal, and again after each change of either. This command only shows them, and does not look into a controller.
+
+**A download can keep the old marker in the controller,** and then an older program that can write still finds the marker that it was made with, and writes. So stop such programs before the download. After it, compare these values with what `read` gives for the last 20 bytes of the block (`--type dword`), and start programs that can write only when all five are equal: [the steps](../EXAMPLES.md#after-a-download-is-the-new-marker-in-the-controller).
+
+Take them from the export in XML that the code is made from: a source file (`.db`) does not have all restrictions, and gives other values. That there are values does not say that the project permits a write: `generate go --writable` checks that, and refuses blocks of a safety program.
 
 | Flag | Type | Meaning |
 |---|---|---|
