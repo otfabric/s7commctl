@@ -19,7 +19,11 @@ import (
 
 // An error of a value in several requests: the library has no word for what came before it.
 func TestFailedWriteText(t *testing.T) {
-	const unusable = "outcome unknown: the write request was sent, and its answer cannot be used; read the value back"
+	const (
+		advice   = "do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out"
+		part     = "the value needs more than one request, and a part of it can be written; "
+		unusable = "outcome unknown: the write request was sent, and no answer says what became of it; "
+	)
 	for _, test := range []struct {
 		err  error
 		one  bool
@@ -27,16 +31,17 @@ func TestFailedWriteText(t *testing.T) {
 	}{
 		{context.Canceled, true, "write failed: context canceled; nothing was written"},
 		{context.Canceled, false, "write failed: context canceled; the value needs more than one request, and a part of it can be written: read it back"},
-		{fmt.Errorf("%w: %w", context.Canceled, client.ErrOutcomeUnknown), true, "write failed: context canceled: " + client.ErrOutcomeUnknown.Error() + "; read the value back"},
+		{fmt.Errorf("%w: %w", context.Canceled, client.ErrOutcomeUnknown), true, "write failed: context canceled: " + client.ErrOutcomeUnknown.Error() + "; " + advice},
+		{fmt.Errorf("%w: %w", context.Canceled, client.ErrOutcomeUnknown), false, "write failed: context canceled: " + client.ErrOutcomeUnknown.Error() + "; " + part + advice},
 		{context.DeadlineExceeded, false, "write failed: context deadline exceeded; the value needs more than one request, and a part of it can be written: read it back"},
 		{client.ErrNotConnected, true, "write failed: not connected; nothing was written"},
 		{wire.ReturnCodeError(wire.RetCodeAccessFault), true, "write failed: access denied"},
 		{wire.NewS7Error(0x81, 4), true, "write failed: " + wire.NewS7Error(0x81, 4).Error()},
-		{client.ErrProtocolFailure, true, "write failed: protocol failure; " + unusable},
-		{client.ErrProtocolFailure, false, "write failed: protocol failure; " + unusable},
-		{errors.Join(client.ErrProtocolFailure, wire.NewS7Error(0x81, 4)), true, "write failed: protocol failure\n" + wire.NewS7Error(0x81, 4).Error() + "; " + unusable},
-		{wire.ParseWriteVarResponse([]byte{wire.FuncWriteVar, 1}, nil), true, "write failed: write response: 0 item codes for 1 items; " + unusable},
-		{errors.New("something new"), true, "write failed: something new; " + unusable},
+		{client.ErrProtocolFailure, true, "write failed: protocol failure; " + unusable + advice},
+		{client.ErrProtocolFailure, false, "write failed: protocol failure; " + unusable + part + advice},
+		{errors.Join(client.ErrProtocolFailure, wire.NewS7Error(0x81, 4)), true, "write failed: protocol failure\n" + wire.NewS7Error(0x81, 4).Error() + "; " + unusable + advice},
+		{wire.ParseWriteVarResponse([]byte{wire.FuncWriteVar, 1}, nil), true, "write failed: write response: 0 item codes for 1 items; " + unusable + advice},
+		{errors.New("something new"), true, "write failed: something new; " + unusable + advice},
 		{&client.ValidationError{Message: "no such address"}, false, "write failed: no such address"},
 	} {
 		before := ExitRuntime(fmt.Errorf("write failed: %w", test.err))
@@ -94,6 +99,8 @@ func TestUnusableWriteAnswer(t *testing.T) {
 		"cut header":      func(b []byte) []byte { return b[:2] },
 		"wrong type":      func(b []byte) []byte { b[1] = byte(wire.ROSCTRUserdata); return b[:10] },
 		"no item code":    func(b []byte) []byte { b[9] = 0; return b[:len(b)-1] },
+		"item code 0":     func(b []byte) []byte { b[len(b)-1] = 0; return b },
+		"two item codes":  func(b []byte) []byte { b[9], b[13] = 2, 2; return append(b, wire.RetCodeSuccess) },
 		"refused":         func(b []byte) []byte { b[10], b[11] = 0x81, 0x04; return b },
 	}
 	for name, test := range map[string]struct {
@@ -122,7 +129,11 @@ func TestUnusableWriteAnswer(t *testing.T) {
 				if len(p.recordedWrites()) == 0 {
 					t.Error("the PLC has no write")
 				}
-				unknown := strings.HasSuffix(r.err.Error(), "; outcome unknown: the write request was sent, and its answer cannot be used; read the value back")
+				part := ""
+				if strings.HasPrefix(name, "long") { // the PLC can have the requests before
+					part = "the value needs more than one request, and a part of it can be written; "
+				}
+				unknown := strings.HasSuffix(r.err.Error(), ": "+client.ErrOutcomeUnknown.Error()+"; "+part+unknownAdvice)
 				if unknown != (answer != "refused") {
 					t.Error(r.err)
 				}

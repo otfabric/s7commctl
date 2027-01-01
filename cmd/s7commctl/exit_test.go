@@ -264,7 +264,8 @@ func TestSecondSignalInCommands(t *testing.T) {
 		t.Error("serve: a second signal would cut off its end")
 	}
 
-	const unknown, written = "the outcome of the write is unknown: read the value back", "the value was written"
+	const advice = "do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out"
+	const unknown, unknownPart, written = "the outcome of the write is unknown; " + advice, "the outcome of the write is unknown; the value needs more than one request, and a part of it can be written; " + advice, "the value was written"
 	now := func() string {
 		if text := signalMeanwhile.Load(); text != nil {
 			return *text
@@ -278,7 +279,7 @@ func TestSecondSignalInCommands(t *testing.T) {
 		"raw":    {[]string{"--value", "01"}, []string{"", unknown, written}},
 		"bool":   {[]string{"--type", "bool", "--bit", "1", "--value", "true"}, []string{"", unknown, written}},
 		"string": {[]string{"--type", "string", "--value", "a"}, []string{"", "", unknown, written}}, // its length is read first
-		"long":   {[]string{"--value", strings.Repeat("01", 300)}, []string{"", unknown, unknown, written}},
+		"long":   {[]string{"--value", strings.Repeat("01", 300)}, []string{"", unknownPart, unknownPart, written}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reset()

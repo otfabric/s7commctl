@@ -694,6 +694,8 @@ The OT Fabric libraries the binary is built with follow the build date. A build 
 
 Write data to an S7 device
 
+When it fails, the error says what is known of the value. **After `outcome unknown`, do not repeat the write automatically:** the PLC may have carried it out ([exit codes](exitcodes.md)).
+
 | Flag | Type | Meaning |
 |---|---|---|
 | `--area` | string | Memory area (DB, I, Q, M, T, C, DATA_RECORD, S7200AO, IEC_*_200) [env: S7COMMCTL_AREA] (default "DB") |

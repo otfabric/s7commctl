@@ -21,12 +21,16 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 
 **A `write` that fails has not always written nothing.** Its error says what is known of the value, with each exit code:
 
-- `outcome unknown`: a request was sent, and its answer was not read (4, 5 or 130) or cannot be used (6), such as one that is cut or belongs to another request.
-- `a part of it can be written`: the value needs more than one request, and one of them was refused or not sent.
+- `outcome unknown`: a request was sent, and its answer was not read (4, 5 or 130) or cannot be used (6), such as one that is cut or belongs to another request. For a value that needs more than one request, the error also says `a part of it can be written`: the requests before this one are written.
+- `a part of it can be written` without `outcome unknown`: the value needs more than one request, and one of them was refused or not sent.
 - `nothing was written`: the error came before the request, such as an interrupt or a connection that could not be made.
 - Without one of these, nothing was written either: the PLC refused a value of one request (6), or the command was not accepted (2).
 
-After the first two, read the value back before you write again. A script that tries again after 4, 5 or 6 has to do so too, unless the error says otherwise.
+**After `outcome unknown`, do not repeat the write automatically.** Read the value back before you decide what to do. That shows what the value is now, not whether this write was carried out: the program in the PLC or another client can have changed it since, and it can have been the same before. What to do next is a decision of a person, or of a program that knows the process.
+
+After `a part of it can be written` without `outcome unknown`, read the value back before you write again.
+
+The exit code alone does not tell these cases apart. A script that tries a `write` again after 4, 5 or 6 has to look at the error first, and may do so only after `nothing was written`. Repeating a write that the PLC refused is pointless until the cause is gone.
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
 
@@ -43,6 +47,12 @@ One signal, such as Ctrl-C, ends a request to a PLC, but not everything that a c
 ## The system ends the process
 
 A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
+
+## Change in v0.19.0
+
+| Case | Before | Now |
+|---|---|---|
+| `write`, and the answer has more than one result for the one value, all of them success. No PLC is known to answer so | 0 | 6, `outcome unknown` |
 
 ## Change in v0.18.0
 

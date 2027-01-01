@@ -256,7 +256,7 @@ func TestQuietChangesNoExitCode(t *testing.T) {
 				if p.slowAnswer > 0 {
 					timeout = "200"
 				}
-				args := append(p.args(command...), "--timeout", timeout)
+				args := append(p.args(command...), "--timeout", "10000", "--request-timeout", timeout) // connecting has the time that a busy machine needs
 				switch command[0] {
 				case "record":
 					args = append(args, "--output", filepath.Join(t.TempDir(), "rec"))
@@ -1612,7 +1612,7 @@ func TestTimeout_BoundsEachRequest(t *testing.T) {
 			p := newFakePLC(t)
 			p.slowAnswer, p.slowRequest = 5*time.Second, tc.request
 			p.upload = [][]byte{{0xDE, 0xAD}}
-			args := append(p.args(tc.args(filepath.Join(t.TempDir(), "rec"))...), "--timeout", "200")
+			args := append(p.args(tc.args(filepath.Join(t.TempDir(), "rec"))...), "--timeout", "1000") // for connecting too
 			r := runCLI(t, args...)
 			tc.check(t, p, r)
 			if n := p.slowAnswersSent(); n != 0 {
@@ -1655,11 +1655,11 @@ func TestRequestTimeout_BoundsEachRequest(t *testing.T) {
 		check      func(t *testing.T, p *fakePLC, r cliResult)
 	}{
 		{"not set: --timeout bounds each request", 5 * time.Second, 0,
-			[]string{"--timeout", "200"}, wantTimeout("identify failed")},
+			[]string{"--timeout", "1000"}, wantTimeout("identify failed")},
 		{"not set: --timeout 0 sets no bound per request", 300 * time.Millisecond, 0,
 			[]string{"--timeout", "0"}, answered},
-		{"0: no bound per request", 300 * time.Millisecond, 0,
-			[]string{"--timeout", "200", "--request-timeout", "0"}, answered},
+		{"0: no bound per request", 1500 * time.Millisecond, 0,
+			[]string{"--timeout", "1000", "--request-timeout", "0"}, answered},
 		// A setup answer after 2 s, within go-s7comm's default 5 s: only
 		// --timeout ends connecting earlier.
 		{"0: --timeout bounds connecting", 0, 2 * time.Second,
@@ -1668,8 +1668,8 @@ func TestRequestTimeout_BoundsEachRequest(t *testing.T) {
 			[]string{"--timeout", "0", "--request-timeout", "200"}, wantTimeout("identify failed")},
 		{"above 0, below --timeout", 5 * time.Second, 0,
 			[]string{"--timeout", "10000", "--request-timeout", "200"}, wantTimeout("identify failed")},
-		{"above 0, above --timeout", 500 * time.Millisecond, 0,
-			[]string{"--timeout", "200", "--request-timeout", "3000"}, answered},
+		{"above 0, above --timeout", 1500 * time.Millisecond, 0,
+			[]string{"--timeout", "1000", "--request-timeout", "10000"}, answered},
 		{"above 0: --timeout bounds connecting", 0, 2 * time.Second,
 			[]string{"--timeout", "200", "--request-timeout", "3000"}, wantTimeout("connect failed")},
 		{"negative", 0, 0, []string{"--request-timeout", "-1"},
@@ -1711,7 +1711,7 @@ func TestRequestTimeout_ZeroWithADialer(t *testing.T) {
 				flags = []string{"--proxy", socks5test.Start(t).URL()}
 			}
 			start := time.Now()
-			r := runCLI(t, append(p.args("identify"), append([]string{"--timeout", "300", "--request-timeout", "0"}, flags...)...)...)
+			r := runCLI(t, append(p.args("identify"), append([]string{"--timeout", "1000", "--request-timeout", "0"}, flags...)...)...)
 			r.wantCode(t, "did not return within 100ms of its bound", func(code int) bool { return code == codeTimeout }, "5 (timeout)")
 			if !errors.Is(r.err, os.ErrDeadlineExceeded) {
 				t.Errorf("error %q does not match os.ErrDeadlineExceeded", r.err)
@@ -1729,7 +1729,7 @@ func TestRequestTimeout_ZeroWithADialer(t *testing.T) {
 // TestRequestTimeout_SameResultAsTimeout: a request that ends at
 // --request-timeout gives the exit code, the error and the output of a
 // request that ends at --timeout. Each command runs twice against a PLC that
-// answers its first request after 5 s: with --timeout 200, and with --timeout
+// answers its first request after 5 s: with --timeout 1000, and with --timeout
 // 10000 and --request-timeout 200.
 func TestRequestTimeout_SameResultAsTimeout(t *testing.T) {
 	for _, command := range [][]string{
@@ -1742,7 +1742,7 @@ func TestRequestTimeout_SameResultAsTimeout(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "rec")
 			var results []cliResult
 			for _, flags := range [][]string{
-				{"--timeout", "200"},
+				{"--timeout", "1000"},
 				{"--timeout", "10000", "--request-timeout", "200"},
 			} {
 				p := newFakePLC(t)

@@ -9,7 +9,7 @@
 With the files `Tank.db`, `tank.json` and `scenario.json` of [the example in the README](../README.md#19-a-simulated-controller-to-test-a-client-without-a-plc) in a directory `plc`:
 
 ```sh
-docker run --rm --name plc -v "$PWD/plc:/plc:ro" -p 127.0.0.1:1102:1102 ghcr.io/otfabric/s7commctl:0.18.0 \
+docker run --rm --name plc -v "$PWD/plc:/plc:ro" -p 127.0.0.1:1102:1102 ghcr.io/otfabric/s7commctl:0.19.0 \
   serve --project /plc/Tank.db --manifest /plc/tank.json --scenario /plc/scenario.json --insecure-allow-any-client
 ```
 
@@ -71,7 +71,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      PLC_IMAGE: ghcr.io/otfabric/s7commctl:0.18.0@sha256:<digest from the release notes>
+      PLC_IMAGE: ghcr.io/otfabric/s7commctl:0.19.0@sha256:<digest from the release notes>
     steps:
       - uses: actions/checkout@v7
       - name: Start the simulated controller
@@ -91,7 +91,7 @@ Docker Compose, with the client in a container too:
 ```yaml
 services:
   plc:
-    image: ghcr.io/otfabric/s7commctl:0.18.0@sha256:<digest from the release notes>
+    image: ghcr.io/otfabric/s7commctl:0.19.0@sha256:<digest from the release notes>
     command: [serve, --project, /plc/Tank.db, --manifest, /plc/tank.json, --insecure-allow-any-client]
     volumes: ["./plc:/plc:ro"]
     read_only: true
@@ -110,7 +110,7 @@ Compose makes a network for these two, and no port is published. So no other con
 - It runs as the user 65532 and writes no file, so `--read-only --cap-drop ALL --security-opt no-new-privileges` works.
 - **The tag is the version of s7commctl, and is never given to another image.** There is no `latest`. So a vulnerability that becomes known later is fixed in a new version, and not in an old tag.
 - Before an image gets its tag, the release workflow runs it on amd64 and arm64 machines, lets python-snap7 and Snap7 read and write in it, and scans it: a critical or high vulnerability that has a fix stops it.
-- It has build provenance, which says what workflow of this repository built it, and from what commit: `gh attestation verify oci://ghcr.io/otfabric/s7commctl:0.18.0 -R otfabric/s7commctl`. That says where it is from, and not that it has no defects.
-- All other commands work too: `docker run --rm ghcr.io/otfabric/s7commctl:0.18.0 identify --ip 192.0.2.10`. They reach a real PLC. Writing needs `--dangerous`, as everywhere, and `-it` for the question before it.
+- It has build provenance, which says what workflow of this repository built it, and from what commit: `gh attestation verify oci://ghcr.io/otfabric/s7commctl:0.19.0 -R otfabric/s7commctl`. That says where it is from, and not that it has no defects.
+- All other commands work too: `docker run --rm ghcr.io/otfabric/s7commctl:0.19.0 identify --ip 192.0.2.10`. They reach a real PLC. Writing needs `--dangerous`, as everywhere, and `-it` for the question before it.
 
 It is not the image of [s7comm-interop](https://github.com/otfabric/s7comm-interop), which is for the tests of these projects.
