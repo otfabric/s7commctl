@@ -2,7 +2,7 @@
 
 ## v0.19.0
 
-**Date:** not released
+**Date:** 2027-01-02
 **Previous release:** v0.18.0
 
 `write` says more clearly what to do when it is not known whether the PLC carried it out. Built on go-s7comm v0.33.0 (was v0.32.0). No command, flag or JSON output changes, and one exit code for an answer that no PLC is known to give: see below. Nothing in this release was tested with a physical controller.
