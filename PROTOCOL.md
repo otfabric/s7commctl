@@ -434,6 +434,7 @@ How the CLI maps to protocol concepts:
 - **`diagnostic`** – uses diagnostic‑oriented S7 services such as CPU state and diagnostic buffer.
 - **`fingerprint`** – summarizes communication characteristics (PDU size, TSAP behavior, possible CPU family heuristics).
 - **`sniff`, `pcap-decode`, `replay`** – support protocol inspection, offline analysis, and deterministic testing.
+- **`serve`** – the other side of the protocol: a simulated controller, made from a TIA Portal export, that answers clients. It is no PLC and runs no PLC program.
 
 ---
 

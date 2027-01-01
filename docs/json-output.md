@@ -188,6 +188,43 @@ One compact object per line.
 
 `summary` is go-s7comm's `wire.FrameSummary` as it marshals, so its keys are **not** snake_case: `TPDULength`, `COTPType`, `ROSCTR`, `Function`, `ParamLength`, `DataLength`, `ErrorClass`, `ErrorCode`, all numbers.
 
+### `serve`
+
+Every line has `timestamp` (RFC 3339 in UTC) and `event`. Keys that say nothing are left out, except in the first line:
+
+| Key of the first line | Meaning |
+|---|---|
+| `event` | `Listening` |
+| `address` | Where it listens, with the port that it got |
+| `simulated` | Always true: this is no PLC |
+| `data_blocks` | How many a client can reach |
+| `project_data_blocks` | How many the project has, with those that were not read, such as instance data blocks |
+| `areas` | Those outside the data blocks that it has: `I`, `Q`, `M`, `T`, `C` |
+| `omitted`, `limited`, `zeroed`, `assumed` | Arrays of `name` and `reason`, never null: what of the project is not there, also parts of the files that were not read (`name` is empty when the file gives none); what is there with less; start values that are zero because they are not understood (with `--zero-unknown`); data blocks of which the files do not say whether they are retentive |
+
+| `event` | Is | Keys |
+|---|---|---|
+| `ConnectionOpened`, `ConnectionClosed`, `ConnectionRefused` | A client. One that only looks whether the port is open, as `--check` does, is refused too. Those that `serve` ends when it ends are `ConnectionClosed` too | `connection`, `remote`, `reason`; `count` when the line is for several |
+| `ItemRefused` | An address that is not there, or a write to a protected data block. With `0x01 hardware fault`, a write that was not done because its connection ended first, as when `serve` ends with clients that write | `connection`, `remote`, `function`, `address`, `size` in bytes, `reason` |
+| `RequestRefused` | A request that is not served: `not-served`, `malformed`, `too-large` or `no-data` | `connection`, `remote`, `function`, `reason` |
+| `FaultBegan`, `FaultHappened`, `FaultEnded`, `SimulatedRestart`, `CPUStateChanged`, `StepsMissed`, `TaskFailed` | What the scenario did, or could not do: the events of go-s7comm's package [twin](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#EventKind), which can get more | `elapsed` (since the start, or since the last simulated restart, such as `2.5s`), `reason`; `fault`, `task` and `connection` when it is about one |
+
+Each line on stderr about what is missing has the same `name` and `reason` as the entry here.
+
+**Lines can be missing.** No client waits for stdout. At the end a line on stderr says how many are missing for each reason:
+
+| Text | Meaning |
+|---|---|
+| `dropped, since stdout was too slow` | 1024 lines were waiting already |
+| `after an error of stdout` | The line that failed, and all after it |
+| `not written in time at the end` | They still waited one second after the end |
+| `dropped by the simulated controller` | Events of the scenario, of which too many came at once |
+| `too late, while it ended` | Connections and requests that ended together with `serve` |
+
+A count is exact as soon as stdout has returned from its last write. When it still hangs, the line that it hangs on counts as not written.
+
+`serve --check` prints one object on one line: `request.listen` and `result.address`.
+
 ### `version`
 
 `version --json` (or `S7COMMCTL_FORMAT=json`) writes one object without the envelope, keys in this order, every key present:

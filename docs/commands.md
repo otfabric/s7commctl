@@ -539,6 +539,43 @@ Probe an area from start to end by step; consolidate adjacent readable probes in
 | `--summary-only` | bool | Print only span summary (no per-probe table) [env: S7COMMCTL_SCAN_SUMMARY_ONLY] |
 | `--timeout` | int | Timeout in milliseconds for connecting, and for each request when --request-timeout is not set (0: 5 s for connecting, no bound per request; with --source-addr or --proxy, 5.1 s) [env: S7COMMCTL_TIMEOUT] (default 5000) |
 
+## `s7commctl serve`
+
+Simulate a controller from a TIA Portal project, for tests of clients
+
+It is made from the files that TIA Portal exports: it has the data blocks with standard access and a number, their start values, and the areas I, Q, M, T and C as far as the PLC tags reach. Clients of classic S7comm can connect. The README has [an example](../README.md#19-a-simulated-controller-to-test-a-client-without-a-plc).
+
+**It is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. A client that works with it fits the export. That is no evidence about a real controller.
+
+**The CPU family** in the manifest changes three things: whether it tells the lengths of its data blocks, whether it lists and counts them, and whether it tells its CPU state. It does so only for a family that go-s7comm has a recording of: for the first two S7-300, for the last S7-300 and S7-400. All else is the same for each family, also for S7-1500, of which nothing is recorded: reads, writes, and the code `0x03` for a write to a protected data block. It says nothing about a real CPU of that family.
+
+- `--project` is a file that TIA Portal exported, or a directory: then every `.db`, `.udt`, `.nvt`, `.scl` and `.xml` file in it and below. Give all files of one controller. What the simulated controller does not have of them is a line on stderr, with the reason, and the first line of stdout says how many of the data blocks are there.
+- `--scenario` is a JSON file with signals, and with faults: refused, late and lost answers, ended connections, a simulated restart ([format](https://pkg.go.dev/github.com/otfabric/go-s7comm/twin#Scenario)). A name or value that does not fit the project is an error before it starts. Without a scenario nothing changes by itself.
+- **The time zero** of a scenario is when the simulated controller is made, directly before it listens, and again each simulated restart. That is near to the line `Listening` and not exactly then: a test must not need an exact start.
+- **Generated code that writes** compares the length of the data block first, which only a simulated S7-300 tells. With the other families, and without a manifest, such a write is refused and nothing is sent. Other writes work.
+- **`--listen`:** `127.0.0.1` and `[::1]` are loopback addresses. `0.0.0.0` is every IPv4 address of the machine and no IPv6 address. `[::]`, and an address without a host such as `:1102`, is every address of both kinds.
+- **On an address that is not a loopback address** it starts only with `--allow-client` or `--insecure-allow-any-client`, and prints a warning. `--allow-client` holds on a loopback address too. It takes single IPv4 and IPv6 addresses and no networks. A link-local address needs the network interface of this machine with it, such as `fe80::1%eth0`. Classic S7comm has no authentication, and an IP address is only what the network says.
+- **Who gets in can write.** The simulated controller refuses a write only to a data block that is write-protected as a whole. What the project says of single members, such as `ReadOnly` or `ExternalWritable`, is checked by generated code before it writes, and another client can write there. All this changes the memory of this command and no PLC, so there is no `--dangerous`.
+- stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
+- SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes while it still reads the project ends it after that, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- It ends by itself with 10 when stdout takes nothing any more, also when its reader goes away, or when the scenario cannot go on.
+- `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
+- A flag that would do nothing is an error (exit 2): an empty one, `--timeout` without `--check`, and others with it.
+- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted and never happens.
+
+| Flag | Type | Meaning |
+|---|---|---|
+| `--allow-client` | stringArray | IP address of a client to let in, and no other one; repeatable |
+| `--check` | bool | Serve nothing: wait, for at most --timeout, until something accepts a TCP connection at --listen; what that is, is not checked |
+| `--format` | string | Output format: text, jsonl [env: S7COMMCTL_FORMAT] (default "text") |
+| `--insecure-allow-any-client` | bool | Let in every client that can reach the address |
+| `--listen` | string | TCP address to listen on: 0.0.0.0 is every IPv4 address, [::] or no host every address; port 0 takes a free one, which the first line names [env: S7COMMCTL_SERVE_LISTEN] (default "127.0.0.1:1102") |
+| `--manifest` | string | Path to an s7-manifest/1 file: the CPU family, and the numbers and offsets of blocks as TIA Portal shows them |
+| `--project` | stringArray | File or directory that TIA Portal exported; repeatable (required) |
+| `--scenario` | string | Path to a JSON file: what the values do over time, and what goes wrong |
+| `--timeout` | int | How long --check waits, in milliseconds [env: S7COMMCTL_TIMEOUT] (default 5000) |
+| `--zero-unknown` | bool | Take zero for each start value that is not understood, and print it |
+
 ## `s7commctl sniff`
 
 Listens for raw TPKT frames on the --listen address and decodes them without initiating any PLC communication. The default 127.0.0.1:15102 accepts local clients only; --listen :PORT listens on every interface, without authentication. Single-client mode: accepts one TCP connection, then decodes frames until the connection closes.

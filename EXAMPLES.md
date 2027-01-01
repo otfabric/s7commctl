@@ -2,6 +2,28 @@
 
 All examples below were run against **192.168.0.1**. No `write` or `block upload` commands are included. Output is captured from live runs; your device may differ.
 
+## Contents
+
+- [Version](#version)
+- [Discover](#discover)
+- [Probe rack/slot](#probe-rackslot)
+- [Identify](#identify)
+- [Read memory](#read-memory)
+- [List blocks and list areas](#list-blocks-and-list-areas)
+- [Block info](#block-info)
+- [Diagnostic](#diagnostic)
+- [Fingerprint](#fingerprint)
+- [Profile](#profile)
+- [Scan read-ranges](#scan-read-ranges)
+- [Compare read](#compare-read)
+- [Project (TIA Portal exports, offline)](#project-tia-portal-exports-offline)
+- [Generate (Go code from TIA Portal exports, offline)](#generate-go-code-from-tia-portal-exports-offline)
+- [Record (periodic reads to file)](#record-periodic-reads-to-file)
+- [Sniff, pcap-decode, replay](#sniff-pcap-decode-replay)
+- [Serve (a simulated controller from TIA Portal exports)](#serve-a-simulated-controller-from-tia-portal-exports)
+- [JSON and scripting](#json-and-scripting)
+- [Excluded commands](#excluded-commands)
+
 ---
 
 ## Version
@@ -621,6 +643,73 @@ s7commctl pcap-decode --file capture.pcap --port 102 --format text
 
 ```bash
 s7commctl replay --script replay.hex --format jsonl   # 127.0.0.1:1102, local clients only
+```
+
+---
+
+## Serve (a simulated controller from TIA Portal exports)
+
+This needs no device. **It is a simulator and no PLC:** it runs no PLC program and is not PLCSIM. The files are those of the [end-to-end test](e2e/testdata/drive/README.md), which also has [a program](e2e/testdata/drive/watch/main.go) that reads the changing values with generated code.
+
+```bash
+s7commctl serve --project e2e/testdata/drive/Drive.xml --manifest e2e/testdata/drive/manifest.json --scenario e2e/testdata/drive/scenario.json
+```
+
+**Example output:**
+
+```
+not in the simulated controller: Recipe: no offsets (optimized): optimized access: the controller arranges the members
+listening on 127.0.0.1:1102: a simulated controller with 1 of the 2 data block(s) of the project. NOT ALL of the project is there, see stderr. It is no PLC and not PLCSIM, and runs no PLC program
+2027-01-01T12:19:45.963946Z FaultBegan at 3.833µs "not now": refuse
+2027-01-01T12:19:46.028569Z ConnectionOpened #2 127.0.0.1:57326
+2027-01-01T12:19:46.028921Z FaultHappened #2 at 65.315166ms "not now": refuse
+2027-01-01T12:19:46.029046Z ConnectionClosed #2 127.0.0.1:57326: cotp: peer disconnected: EOF
+```
+
+The scenario counts `Drive.Hours` and `Drive.Setpoint` up, and refuses the first write to `Drive.Enable` of each connection. Read a value that changes, in another terminal:
+
+```bash
+s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 20 --offset 6 --size 4 --type dint
+```
+
+In a CI job, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0. It can run with `bash -e`, as a step of GitHub Actions does:
+
+```bash
+: > serve.jsonl # without the address of an earlier run
+s7commctl serve --project ./export --manifest plant.json --scenario scenario.json --listen 127.0.0.1:0 --format jsonl >> serve.jsonl &
+pid=$!
+trap 'kill "$pid" 2> /dev/null || true' EXIT # however the script ends
+result=0
+address=
+for _ in $(seq 100); do
+  address=$(head -n 1 serve.jsonl | jq -r 'select(.event == "Listening") | .address' 2> /dev/null) || address=
+  if [ -n "$address" ] || ! kill -0 "$pid" 2> /dev/null; then break; fi
+  sleep 0.1
+done
+if [ -z "$address" ]; then
+  echo "the simulated controller did not start" >&2
+  kill "$pid" 2> /dev/null
+  wait "$pid"
+  exit 1
+fi
+
+S7_ADDRESS=$address go test ./... || result=$? # your tests, which connect to $S7_ADDRESS
+
+kill "$pid"
+wait "$pid" || result=1
+exit "$result"
+```
+
+What the scenario did, from that output. A fault that never happened tests nothing:
+
+```bash
+jq -r 'select(.event == "FaultHappened") | [.elapsed, .fault, .reason] | @tsv' serve.jsonl
+```
+
+For clients on other machines, name them. This keeps out mistakes and no attacker:
+
+```bash
+s7commctl serve --project ./export --manifest plant.json --listen 192.0.2.10:1102 --allow-client 192.0.2.30
 ```
 
 ---

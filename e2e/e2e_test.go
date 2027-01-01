@@ -5,14 +5,20 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // run executes the binary named by S7COMMCTL_E2E_BIN (set by make e2e).
@@ -164,5 +170,394 @@ func TestGenerate(t *testing.T) {
 	// What the project forbids stays forbidden, and there is no code.
 	if output, code := run(t, "generate", "go", export, "--manifest", manifest, "--writable", "Drive.Hours"); code != 3 || !strings.Contains(output, "ExternalWritable") {
 		t.Errorf("a restricted value: exit %d\n%s", code, output)
+	}
+}
+
+// From an export to a simulated controller whose values change, a program with generated code
+// that reads it, and the end by a signal.
+func TestServe(t *testing.T) {
+	const dir = "testdata/drive"
+	from := []string{"serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json")}
+	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), append(from, "--scenario", filepath.Join(dir, "scenario.json"), "--listen", "127.0.0.1:0")...)
+	cmd.Env = append(os.Environ(), "S7COMMCTL_TIMEOUT=100") // of other commands too: no error here
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }() // does nothing after Wait
+	lines := bufio.NewScanner(stdout)
+	if !lines.Scan() {
+		t.Fatalf("no output: %v\n%s", lines.Err(), stderr.String())
+	}
+	address, what, _ := strings.Cut(strings.TrimPrefix(lines.Text(), "listening on "), ": ")
+	if !strings.Contains(what, "It is no PLC and not PLCSIM") {
+		t.Errorf("first line %q", lines.Text())
+	}
+
+	if output, code := run(t, "serve", "--check", "--listen", address); code != 0 || output != address+" accepts connections\n" {
+		t.Errorf("check: exit %d\n%s", code, output)
+	}
+	out, err := exec.Command("go", "run", "./"+dir+"/watch", address).CombinedOutput()
+	const want = "the values change, and fit each other\n" +
+		"first write: access denied\n" +
+		"second write: enable true\n" +
+		"write of the generated code: not-sent true\n"
+	if err != nil || string(out) != want {
+		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, want)
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var events strings.Builder
+	for lines.Scan() {
+		events.WriteString(lines.Text() + "\n")
+	}
+	if err := cmd.Wait(); err != nil || time.Since(start) > 9*time.Second {
+		t.Errorf("the end: %v after %v\n%s", err, time.Since(start), stderr.String())
+	}
+	if !strings.Contains(events.String(), ` "not now": refuse`) {
+		t.Errorf("no fault in\n%s", events.String())
+	}
+	if want := "not in the simulated controller: Recipe: no offsets (optimized)"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("no %q in\n%s", want, stderr.String())
+	}
+
+	// Nobody is there any more, and no other address without a word about the clients.
+	if output, code := run(t, "serve", "--check", "--listen", address, "--timeout", "100"); code != 4 {
+		t.Errorf("check after the end: exit %d\n%s", code, output)
+	}
+	if output, code := run(t, append(from, "--listen", "0.0.0.0:0")...); code != 2 || !strings.Contains(output, "--insecure-allow-any-client") {
+		t.Errorf("another address: exit %d\n%s", code, output)
+	}
+}
+
+// serveDrive is serve of the test data, at a free port.
+func serveDrive(stdout, stderr io.Writer) *exec.Cmd {
+	const dir = "testdata/drive"
+	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", filepath.Join(dir, "manifest.json"), "--listen", "127.0.0.1:0")
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd
+}
+
+// pipe returns a pipe that the test closes at its end.
+func pipe(t *testing.T) (r, w *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = r.Close(), w.Close() })
+	return r, w
+}
+
+// fill writes to a pipe until it takes nothing any more, and then until its reader is closed.
+func fill(w *os.File) {
+	var taken atomic.Int64
+	go func() {
+		for {
+			if _, err := w.Write([]byte{0}); err != nil { // one byte: with more, some room can be left
+				return
+			}
+			taken.Add(1)
+		}
+	}()
+	for before := int64(-1); before != taken.Load(); {
+		before = taken.Load()
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// listening reads the first line of serve, and returns the address.
+func listening(t *testing.T, r *os.File) string {
+	t.Helper()
+	if err := r.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(r).ReadString('\n')
+	address, _, ok := strings.Cut(strings.TrimPrefix(line, "listening on "), ": ")
+	if err != nil || !ok {
+		t.Fatalf("%q: %v", line, err)
+	}
+	return address
+}
+
+// ends waits for the process, for at most the 9 s of the documents and what starting takes.
+func ends(t *testing.T, cmd *exec.Cmd) int {
+	t.Helper()
+	late := time.AfterFunc(9*time.Second, func() { _ = cmd.Process.Kill() })
+	defer late.Stop()
+	_ = cmd.Wait()
+	return cmd.ProcessState.ExitCode() // -1 after a signal
+}
+
+// A reader of stdout that goes away ends serve with an exit code and not by SIGPIPE: with the
+// first line when it is not there from the start, and with the next line when it goes later.
+// Then stderr can be one that takes nothing.
+func TestServeStdoutClosed(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		r, w := pipe(t)
+		if !later {
+			_ = r.Close()
+		}
+		var said bytes.Buffer
+		cmd := serveDrive(w, &said)
+		errR, errW := pipe(t)
+		if later {
+			cmd.Stderr = errW
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		if later {
+			address := listening(t, r)
+			fill(errW)
+			_ = r.Close()
+			conn, err := net.Dial("tcp", address) // which makes a line
+			if err != nil {
+				_ = cmd.Process.Kill()
+				t.Fatal(err)
+			}
+			_ = conn.Close()
+		}
+		if code := ends(t, cmd); code != 10 || !later && strings.Count(said.String(), "Error: ") != 1 {
+			t.Errorf("later %v: %v, want exit 10\n%s", later, cmd.ProcessState, &said)
+		}
+		_ = errR.Close()
+	}
+}
+
+// A stderr that takes nothing from the start on holds up neither the listener nor the end.
+func TestServeStderrBlocked(t *testing.T) {
+	r, w := pipe(t)
+	_, errW := pipe(t)
+	fill(errW)
+	cmd := serveDrive(w, errW)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	address := listening(t, r)
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Error(err)
+	} else {
+		_ = conn.Close()
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, cmd); code != 0 {
+		t.Errorf("%v, want exit 0", cmd.ProcessState)
+	}
+}
+
+// A signal while serve still reads the project: it ends with 0 and never listens.
+func TestServeSignalBeforeListening(t *testing.T) {
+	// Large enough to be read for much longer than the process needs to take a signal.
+	var source strings.Builder
+	comment := strings.Repeat("-", 120)
+	for i := range 3500 {
+		fmt.Fprintf(&source, "DATA_BLOCK \"B%d\"\n{ S7_Optimized_Access := 'FALSE' }\nVAR\n", i)
+		for m := range 120 {
+			fmt.Fprintf(&source, "  Member%d : Real := 1.5; // %s\n", m, comment)
+		}
+		source.WriteString("END_VAR\nEND_DATA_BLOCK\n")
+	}
+	dir := t.TempDir()
+	file, manifest := filepath.Join(dir, "Large.db"), filepath.Join(dir, "manifest.json")
+	for to, text := range map[string]string{file: source.String(), manifest: `{"format": "s7-manifest/1", "source": "a test", "family": "S7-1500", "blocks": {"B0": {"number": 1}}}`} {
+		if err := os.WriteFile(to, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Before the process has its handler a signal ends it. Only then the test waits longer.
+	for wait := 50 * time.Millisecond; ; wait *= 2 {
+		var out, stderr bytes.Buffer
+		cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", file, "--manifest", manifest, "--listen", "127.0.0.1:0")
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(wait)
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("%v\n%s", err, &stderr)
+		}
+		_ = cmd.Wait()
+		if cmd.ProcessState.ExitCode() == -1 && wait < 2*time.Second {
+			continue
+		}
+		if cmd.ProcessState.ExitCode() != 0 || out.Len() > 0 {
+			t.Errorf("%v\n%s\n%.500s", cmd.ProcessState, &out, &stderr)
+		}
+		return
+	}
+}
+
+// The code of generate go writes to a simulated S7-300, which tells the length of a data
+// block. That is no evidence about a real one.
+func TestServeGeneratedWrite(t *testing.T) {
+	const dir = "testdata/drive"
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(manifest, bytes.Replace(b, []byte("S7-1500"), []byte("S7-300"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w := pipe(t)
+	var stderr bytes.Buffer
+	cmd := exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "serve", "--project", filepath.Join(dir, "Drive.xml"), "--manifest", manifest, "--listen", "127.0.0.1:0")
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	address := listening(t, r)
+	out, err := exec.Command("go", "run", "./"+dir+"/watch", "-write", address).CombinedOutput()
+	if want := "write of the generated code: acknowledged, setpoint 1\n"; err != nil || string(out) != want {
+		t.Errorf("the program: %v\n%s\nwant\n%s", err, out, want)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, cmd); code != 0 {
+		t.Errorf("%v\n%s", cmd.ProcessState, &stderr)
+	}
+}
+
+// The script for a CI job in EXAMPLES.md, as it is there, with the options that a CI system
+// gives to bash. "go" is one of the test, which reads from the address that the script gives it.
+// However the script ends, no serve is left.
+func TestServeScriptForCI(t *testing.T) {
+	text, err := os.ReadFile("../EXAMPLES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, script, _ := strings.Cut(string(text), "In a CI job, ")
+	_, script, _ = strings.Cut(script, "```bash\n")
+	script, _, ok := strings.Cut(script, "```\n")
+	if !ok || !strings.Contains(script, "s7commctl serve ") {
+		t.Fatalf("no script:\n%s", script)
+	}
+	bin, err := filepath.Abs(os.Getenv("S7COMMCTL_E2E_BIN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4"
+		failing = "exit 7"
+		lasting = "while [ -e tested ]; do sleep 0.1; done"
+	)
+	for _, c := range []struct {
+		name, options, tests string
+		refused              bool
+		code                 int // of the script; -1 is the signal that it gets
+	}{
+		{"good", "-c", good, false, 0},
+		{"good, -e", "-ec", good, false, 0},
+		{"refused", "-c", good, true, 1},
+		{"refused, -e", "-ec", good, true, 1},
+		{"failing", "-c", failing, false, 7},
+		{"failing, -e", "-ec", failing, false, 7},
+		{"failing, -e and pipefail", "-eo pipefail -c", failing, false, 7},
+		{"SIGTERM", "-c", lasting, false, -1},
+		{"SIGTERM, -e", "-ec", lasting, false, -1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			project, err := os.ReadFile("testdata/drive/Drive.xml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.refused {
+				project = project[:len(project)/2]
+			}
+			if err := os.Mkdir(filepath.Join(dir, "export"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string][]byte{"export/Drive.xml": project,
+				"serve.jsonl": []byte(`{"event":"Listening","address":"127.0.0.1:1"}` + "\n"), // of an earlier run
+				"go":          []byte("#!/bin/sh\necho \"$S7_ADDRESS\" > address && mv address tested\n" + c.tests + "\n")}
+			for to, from := range map[string]string{"plant.json": "manifest.json", "scenario.json": "scenario.json"} {
+				if files[to], err = os.ReadFile(filepath.Join("testdata/drive", from)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for to, b := range files {
+				if err := os.WriteFile(filepath.Join(dir, to), b, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(bin, filepath.Join(dir, "s7commctl")); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			cmd := exec.Command("bash", append(strings.Fields(c.options), script)...)
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &out, 20*time.Second
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			tested := filepath.Join(dir, "tested")
+			if c.code == -1 {
+				for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat(tested); err == nil {
+						break
+					} else if time.Now().After(end) {
+						_ = cmd.Process.Kill()
+						t.Fatal("the tests did not begin")
+					}
+				}
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.code != -1 {
+				_ = cmd.Wait()
+			}
+			address, _ := os.ReadFile(tested)
+			if c.code == -1 {
+				_ = os.Remove(tested) // which ends the tests of the script
+				_ = cmd.Wait()
+			}
+			if code := cmd.ProcessState.ExitCode(); code != c.code {
+				t.Errorf("exit %d, want %d\n%s", code, c.code, &out)
+			}
+			if (len(address) > 0) == c.refused || strings.Contains(out.String(), "the simulated controller did not start\n") != c.refused {
+				t.Errorf("tested at %q\n%s", address, &out)
+			}
+			if c.refused {
+				return
+			}
+			// After a signal the script does not wait for serve.
+			for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				conn, err := net.Dial("tcp", strings.TrimSpace(string(address)))
+				if err != nil {
+					break
+				}
+				_ = conn.Close()
+				if c.code != -1 || time.Now().After(end) {
+					t.Fatal("serve still runs")
+				}
+			}
+		})
+	}
+}
+
+// An error is printed once, and the name of a file in it does nothing to the terminal.
+func TestErrorIsOneCleanLine(t *testing.T) {
+	const name = "x\x1b]0;own\x07.xml"
+	for _, args := range [][]string{{"project", "inspect", name}, {"serve", "--project", name}, {"no" + name}} {
+		output, code := run(t, args...)
+		if code == 0 || strings.ContainsAny(output, "\x1b\x07") || strings.Count(output, "\n") != 1 || !strings.HasPrefix(output, "Error: ") || !strings.Contains(output, `\x1b]0;own\`) {
+			t.Errorf("%q: exit %d, %q", args, code, output)
+		}
 	}
 }

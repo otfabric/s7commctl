@@ -15,6 +15,7 @@ import (
 	"testing/iotest"
 
 	"github.com/otfabric/go-s7comm/project"
+	"github.com/otfabric/go-s7comm/twin"
 )
 
 const motor = `TYPE "Axis"
@@ -320,6 +321,24 @@ func TestDiff_NoLayout(t *testing.T) {
 		changes, err := Diff(both[0], both[1])
 		if err == nil || changes != nil || !strings.Contains(err.Error(), `"Pump"`) || !strings.Contains(err.Error(), `"Fan"`) {
 			t.Errorf("%v, %v", changes, err)
+		}
+	}
+}
+
+func TestLoadScenario(t *testing.T) {
+	if s, err := LoadScenario(""); s != nil || err != nil {
+		t.Errorf("%v, %v", s, err)
+	}
+	file := filepath.Join(t.TempDir(), "scenario.json")
+	if _, err := LoadScenario(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Error(err)
+	}
+	for text, want := range map[string]error{`{"version": 1}`: nil, `{"version": 2}`: twin.ErrScenario, strings.Repeat(" ", 1<<20+1): twin.ErrLimit} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := LoadScenario(file); !errors.Is(err, want) || (s == nil) != (want != nil) {
+			t.Errorf("%.20s: %v, %v", text, s, err)
 		}
 	}
 }

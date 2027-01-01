@@ -1,5 +1,56 @@
 # s7commctl Releases
 
+## v0.17.0
+
+**Status:** draft
+**Previous release:** v0.16.0
+
+A simulated controller from a TIA Portal project: `serve`, to test a client without a PLC. Built on go-s7comm v0.31.0 (was v0.30.0; go-s7comm RELEASE.md, v0.31.0).
+
+**`serve` is a simulator and no PLC.** It runs no PLC program, has no timing of a CPU, and is not PLCSIM. It was compared with no physical controller. A client that works with it fits the export, and that is no evidence that it works with a real controller.
+
+### Added
+
+- **`serve`** (experimental) makes a simulated controller from the files that TIA Portal exports: the data blocks with standard access and a number, their start values, and the areas of the PLC tags. Clients of classic S7comm can read and write it. What it does not have of the project is a line on stderr, with the reason, and the first line of the output says how many of the data blocks are there.
+  - `--scenario` changes values over time, and lets things go wrong: refused, late and lost answers, ended connections, a simulated restart.
+  - A start value that is not understood stops it, with a list of all of them. `--zero-unknown` goes on with zeros.
+  - It listens on the loopback address. On another one it starts only with `--allow-client` for each client, or with `--insecure-allow-any-client`. Classic S7comm has no authentication, and an IP address is only what the network says.
+  - It has no `--dangerous`, because it connects to no PLC: what its clients write is the memory of the command. `write` needs that flag as before, also when it writes to a simulator.
+  - `--check` waits until something accepts a TCP connection, for example as a health check. It does not know who that is: EXAMPLES.md has a script for a CI job that takes the address from its own `serve`.
+  - SIGINT and SIGTERM end it with exit 0. It ends within 9 seconds also when something hangs: with exit 10 when stdout does not take the last lines or the simulated controller does not end. No exit code is new.
+- EXAMPLES.md has a table of contents.
+
+### Changed
+
+These come with go-s7comm v0.31.0 and concern `project` and `generate`, which are experimental.
+
+- **Know-how protection counts with every value but `false`.** An export in XML with an attribute `IsKnowHowProtected` that has another value, such as `1`, or none gives its data block no offsets now, and no code. Before, only `true` counted. `generate go --writable` refused such a data block before too.
+- **A data block that is an array of a structure** counts for the limit of 32 levels of types and structures. A project with one level too many ends with exit 3 in `project` and `generate`, where it was accepted before.
+- **The value of `Policy` in generated code** is another one for an export in which `IsWriteProtectedInAS` or `IsOnlyStoredInLoadMemory` is empty, or a start value names a constant and has no value. Generate the code again.
+- **The reason why a data block has no offsets** names the type that the member is in, where it named the data block. So a comment in generated code can differ, and `project validate` and `inspect` show it.
+
+### Fixed
+
+- **An error is printed once, as `Error: ...`,** and without control characters, for every command. Before, it was there twice, and the first time as it was: the name of a file could change the terminal. Exit codes are the same. After an unknown command there is no line `Run 's7commctl --help' for usage.` any more.
+- **Offsets of large arrays in the binary for 32 bits** (linux-armv7), v0.15.0 to v0.16.0. An array of more than one dimension could get a size that is far too small, and the values after it wrong offsets, in `project` and in generated code. Such a data block has no offsets now, as in the other binaries. If you used `generate go` with that binary, generate the code again.
+- **A start value in XML that names a constant and has no value** is an issue now, so `project validate` can have a finding more. It was taken for no start value.
+- **`generate go` is faster** for a project with many data blocks or deep types, and takes less memory. go-s7comm measured 4,000 small data blocks: 4.8 s before, 0.16 s now.
+
+### Known limitations
+
+- **A write of generated code works only with a simulated S7-300.** It compares the length of the data block first, and no S7-400, S7-1200 or S7-1500 is recorded telling it, so the simulated ones refuse, and nothing is sent. Other writes work.
+- A write that was done is not in the output of `serve`.
+- The time zero of a scenario is near to the line `Listening`, and not exactly then.
+- A fault for an area that the project does not have is accepted, and never happens.
+
+### Tests
+
+- From an export to a simulated controller, with the binary: a program with generated code reads two values that change together, gets one refused write and does another one, and SIGTERM ends it with exit 0. With the manifest of an S7-300 the write of generated code is done.
+- A stdout that nobody reads any more, a stderr that takes nothing, a signal before it listens, and the script for CI in EXAMPLES.md, with the binary.
+- python-snap7 read changing values from it and wrote one, by hand and not in CI.
+
+---
+
 ## v0.16.0
 
 **Date:** 2026-12-31
