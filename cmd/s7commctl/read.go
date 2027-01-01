@@ -72,6 +72,9 @@ func runRead(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return ExitRuntime(fmt.Errorf("read failed: %w", err))
 	}
+	if err := cmd.Context().Err(); err != nil && !result.OK() { // what an interrupt cut short is no result
+		return ExitRuntime(fmt.Errorf("read failed: %w", err))
+	}
 
 	if readConfig.Quiet {
 		if result != nil && len(result.Data) > 0 {

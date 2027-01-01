@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -66,7 +67,12 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 
 	if !writeConfig.Force {
-		if !confirmWrite(os.Stdin, writePrompt(writeConfig, area, plan)) {
+		in, out := os.Stdin, os.Stderr
+		yes, err := unlessEnded(cmd.Context(), func() (bool, error) { return confirmWrite(in, out, writePrompt(writeConfig, area, plan)), nil }, nil)
+		if err != nil {
+			return ExitRuntime(fmt.Errorf("%w; nothing was written", cmd.Context().Err()))
+		}
+		if !yes {
 			return ExitUsage(fmt.Errorf("write aborted by user"))
 		}
 	}
@@ -74,15 +80,17 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	c := client.New(writeConfig.IP, opts...)
 
 	if err := c.Connect(cmd.Context()); err != nil {
-		return ExitConnect(fmt.Errorf("connect failed: %w", err))
+		return interruptedWrite(ExitConnect(fmt.Errorf("connect failed: %w", err)), true)
 	}
 	defer func() { _ = c.Close() }()
 
 	if plan.str {
 		if err := checkStringFits(cmd.Context(), c, area, writeConfig); err != nil {
-			return err
+			return interruptedWrite(err, true)
 		}
 	}
+	// The library sends what does not fit in one request in parts.
+	oneRequest := plan.bit >= 0 || len(plan.data) <= (c.ConnectionInfo().PDUSize-wire.WriteVarRequestOverhead)&^1
 	if plan.bit >= 0 {
 		err = c.WriteBit(cmd.Context(), model.BitAddress{
 			Area:       area,
@@ -99,7 +107,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 		}, plan.data)
 	}
 	if err != nil {
-		return ExitRuntime(fmt.Errorf("write failed: %w", err))
+		return interruptedWrite(ExitRuntime(fmt.Errorf("write failed: %w", err)), oneRequest)
 	}
 
 	if writeConfig.Quiet {
@@ -140,6 +148,21 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "Successfully wrote %d bytes to %s%s\n", len(plan.data), plan.address, plan.noteSuffix())
 	return nil
+}
+
+// interruptedWrite adds to the error of a write that an interrupt ended what the PLC has of the
+// value. The library says so itself when a request was sent and not answered. Without that
+// the interrupt came before a request: of one there is, nothing was sent.
+func interruptedWrite(err error, oneRequest bool) error {
+	e, ok := errors.AsType[*ExitError](err)
+	if !ok || !errors.Is(err, context.Canceled) || errors.Is(err, client.ErrOutcomeUnknown) {
+		return err
+	}
+	has := "nothing was written"
+	if !oneRequest {
+		has = "the value needs more than one request, and a part of it can be written: read it back"
+	}
+	return &ExitError{Code: e.Code, Err: fmt.Errorf("%w; %s", e.Err, has)}
 }
 
 // maxValuePreview is how much of --value the JSON request and the prompt show.
@@ -354,12 +377,12 @@ func writePrompt(cfg config.WriteConfig, area model.Area, plan writePlan) string
 		what, strings.ToLower(cfg.Type), value, plan.address, where, cfg.IP, port, conn)
 }
 
-func confirmWrite(in io.Reader, prompt string) bool {
-	fmt.Fprint(os.Stderr, prompt)
+func confirmWrite(in io.Reader, out io.Writer, prompt string) bool {
+	_, _ = fmt.Fprint(out, prompt)
 	reader := bufio.NewReader(in)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "confirmation input unavailable")
+		_, _ = fmt.Fprintln(out, "confirmation input unavailable")
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(line), "yes")

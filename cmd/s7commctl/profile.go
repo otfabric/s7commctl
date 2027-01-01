@@ -123,6 +123,9 @@ func runProfile(cmd *cobra.Command, args []string) error {
 			failed[string(part)] = err.Error()
 		}
 	}
+	if err := cmd.Context().Err(); err != nil { // and no result with what an interrupt left out
+		return ExitRuntime(fmt.Errorf("profile failed: %w", err))
+	}
 	// The identity counts as read only when nothing of it failed, and so do the blocks.
 	identifyOK := prof.Identity != nil && prof.Errors[client.ProfileIdentity] == nil
 	identifyFieldsFound := identifyOK && profileHasIdentifyFields(prof.Identity)

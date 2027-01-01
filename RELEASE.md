@@ -50,7 +50,11 @@ The steps, and what to do when it does not, are in [EXAMPLES.md](EXAMPLES.md#aft
   - **`serve --check` with a port that cannot be,** such as 65536 or 00, is a usage error (exit 2). Before, it waited until `--timeout` and ended with 4, as if nobody listened yet. A signal also ends it when stdout takes nothing.
   - **A scenario of more than 1 MiB** is refused without reading up to 64 MiB of it first.
 - **`read --quiet --strict-read` ends with 1 when the result is not a success,** as it does without `--quiet`, and stderr says why. **This changes an exit code:** before, it was 0 when the PLC refused the read, sent fewer bytes or none, or did not answer in time. A script that relied on it took such a read for a good one. No other command with `--quiet` had this.
-- **Ctrl-C while `fingerprint` or `diagnostic` asks for the last values** ends it with 130 and no result. Before, it could print a result without them, with exit 0.
+- **Ctrl-C ends `read`, `profile`, `fingerprint`, `diagnostic`, `scan read-ranges` and `write` with 130, and no part of a result is printed,** as the documents say. SIGTERM does the same. **This changes exit codes.** Before:
+  - `read` printed the status `transport-error` and ended with 0, or with 1 with `--strict-read`.
+  - `profile` printed a summary in which the rest was missing, with 0. `fingerprint` and `diagnostic` could do that too, and so could `scan read-ranges` during its last read.
+  - `write` went on waiting at its question until somebody pressed Enter.
+- **An interrupted `write` says what is known of the value:** nothing was written, a part of it can be written, or the outcome is unknown since a request was sent and not answered. Before, a long value that was interrupted between two requests had the text of one that was not sent. The exit code is 130 for all three, as before.
 - **A line end in the name of a file is written as `\x0a` in an error message,** in all commands. Before, such a name could put lines of its own on stderr.
 - **The documents and the help of `generate marker`** say that a download can keep the old marker, and how to check it: see above.
 - **`diagnostic` says why the CPU state is not known,** in `cpu_state_error` in JSON and in the text. Before, it was `UNKNOWN` without a reason. `cpu_state` stays a string and the exit code stays 0.

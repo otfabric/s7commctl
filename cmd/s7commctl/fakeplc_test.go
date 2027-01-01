@@ -74,6 +74,11 @@ type fakePLC struct {
 	// Communication on each connection: connecting takes that long.
 	slowSetup time.Duration
 
+	// onRequest, when not nil, is called with the number of each request on all connections
+	// together, Setup Communication too, after the PLC has done what it asks for and before the
+	// answer. When it returns false there is no answer.
+	onRequest func(n int) bool
+
 	done     chan struct{} // closed by stop
 	stopOnce sync.Once
 
@@ -82,6 +87,7 @@ type fakePLC struct {
 	writes      []fakeWrite
 	dials       int
 	reads       int
+	requests    int
 	slowAnswers int // answers sent after a slowAnswer wait
 }
 
@@ -262,6 +268,15 @@ func (p *fakePLC) serve(conn net.Conn) {
 		if h.ROSCTR.IsUserdata() || param[0] != wire.FuncSetupComm {
 			requests++
 			slow = p.slowAnswer > 0 && requests == max(p.slowRequest, 1)
+		}
+		if p.onRequest != nil {
+			p.mu.Lock()
+			p.requests++
+			n := p.requests
+			p.mu.Unlock()
+			if !p.onRequest(n) {
+				continue
+			}
 		}
 		if slow && !p.waitSlowAnswer() {
 			return

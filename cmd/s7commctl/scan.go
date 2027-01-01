@@ -93,6 +93,9 @@ func runScanReadRanges(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return ExitRuntime(fmt.Errorf("scan failed: %w", err))
 	}
+	if err := cmd.Context().Err(); err != nil { // an interrupt of the last read is in the result only
+		return ExitRuntime(fmt.Errorf("scan failed: %w", err))
+	}
 
 	format := strings.ToLower(scanReadRangesConfig.Format)
 	switch format {

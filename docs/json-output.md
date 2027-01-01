@@ -16,7 +16,7 @@ Commands that talk to one PLC print one indented object on stdout:
 | `error` | Only from `diagnostic` and `list blocks` when they fail: `{"code": "runtime", "message": "..."}`, in place of `result`. The process still exits with the code of the failure |
 | `known` | Only beside `error`, from `diagnostic` when it could not read the diagnostic buffer: what it read besides that, [below](#diagnostic) |
 
-Other failures print a message on stderr and nothing on stdout. Exception: once connected, `read` prints its result for a failed read too and reports the outcome in `result.status`; with `--strict-read` it also exits non-zero, with `--quiet` too.
+Other failures print a message on stderr and nothing on stdout. Exception: once connected, `read` prints its result for a failed read too and reports the outcome in `result.status`; with `--strict-read` it also exits non-zero, with `--quiet` too. After an interrupt it prints nothing.
 
 ### Connection fields
 

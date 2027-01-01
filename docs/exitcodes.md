@@ -13,11 +13,13 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 | 6 | protocol | The PLC refused the request (for example a write to a write-protected DB, item code `0x03`), or a malformed response or protocol failure |
 | 9 | permission | The operating system refused an operation, for example binding port 102 or reading a file of a project or writing the `--output` of `generate go` |
 | 10 | internal | An output file could not be opened or written; for `serve`, stdout takes nothing any more or its reader went away, the scenario cannot go on, or the simulated controller did not end in time |
-| 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end |
+| 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end. **After `write` it does not say that nothing was written:** see below |
 
 `compare marker` is 0 only when every data block is equal. It is 1 as soon as one is a mismatch, also when another one could not be read. So 4, 5 and 6, the code of the first read that failed, are for a run without a mismatch.
 
 `diagnostic` has the code of the diagnostic buffer. When only the CPU state or the protection level cannot be read, it is 0 and the output has the reason; when the buffer cannot, it is 4, 5 or 6, also when the output has the other two.
+
+An interrupted `write` says in its error what is known of the value: `nothing was written`; `a part of it can be written`, when it needs more than one request; or `outcome unknown`, when a request was sent and its answer was not read. After the last two, read the value back before you write again.
 
 A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
 
@@ -28,6 +30,9 @@ A process that the system ends has a code of the system: 137 after SIGKILL as a 
 | Case | Before | Now |
 |---|---|---|
 | `read --quiet --strict-read` when the result is not a success | 0 | 1, as without `--quiet` |
+| `read` interrupted | 0, or 1 with `--strict-read`, and the status `transport-error` | 130, no result |
+| `profile`, `fingerprint` or `diagnostic` interrupted between its requests, and `scan read-ranges` during its last read | 0, with a result in which the rest was missing | 130, no result |
+| `write` interrupted at its question | nothing, until somebody pressed Enter | 130 at once, nothing written |
 
 ## Change in v0.15.0
 
