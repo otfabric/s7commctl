@@ -795,9 +795,13 @@ func TestDiagnostic_Partial(t *testing.T) {
 			if r := run("--quiet"); r.stdout != tc.quiet || !strings.HasPrefix(r.stderr, tc.warns) || tc.warns == "" && r.stderr != "" {
 				t.Errorf("quiet: %q, %q", r.stdout, r.stderr)
 			}
-			m := run("--format", "json").jsonOut(t)
+			r := run("--format", "json")
+			m := r.jsonOut(t)
 			in := "result"
 			if tc.code != 0 {
+				if quiet := run("--format", "json", "--quiet"); quiet.stdout != r.stdout {
+					t.Errorf("a failure with --quiet:\n%s\nwithout:\n%s", quiet.stdout, r.stdout)
+				}
 				in = "known"
 				if _, ok := m["result"]; ok {
 					t.Error("there is a result beside the error")
@@ -863,6 +867,7 @@ func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
 		"not allowed":             {fakeReply{ret: wire.RetCodeAccessFault}, false},
 		"no PUT/GET":              {fakeReply{class: 0x81, code: 0x04}, false},
 		"the same of an S7-300":   {fakeReply{class: 0x83, code: 0x04}, false},
+		"the error 0x8500":        {fakeReply{class: 0x85, code: 0x00}, false},
 		"an access error":         {fakeReply{class: 0x87, code: 0x02}, false},
 		"another error":           {fakeReply{class: 0x83, code: 0x01}, true},
 		"an error of no class":    {fakeReply{class: 0x82, code: 0x04}, true},

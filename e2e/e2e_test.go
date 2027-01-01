@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -325,6 +326,47 @@ func TestServeStdoutClosed(t *testing.T) {
 	}
 }
 
+// The command of EXAMPLES.md that reads the marker after a download reads the data block, also
+// when the environment names another area.
+func TestMarkerAfterDownload(t *testing.T) {
+	text, err := os.ReadFile("../EXAMPLES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(string(text), "### After a download: is the new marker in the controller?")
+	_, command, _ = strings.Cut(command, "   s7commctl ")
+	command, _, _ = strings.Cut(command, "\n")
+	marker, code := run(t, "generate", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--block", "Drive")
+	values := regexp.MustCompile(`16#([0-9A-F]{8})`).FindAllStringSubmatch(marker, -1)
+	if code != 0 || len(values) != 5 || !strings.HasPrefix(command, "read --ip 192.168.0.1 ") {
+		t.Fatalf("%q, exit %d\n%s", command, code, marker)
+	}
+
+	r, w := pipe(t)
+	var said bytes.Buffer
+	cmd := serveDrive(w, &said)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ip, port, _ := strings.Cut(listening(t, r), ":")
+	args := strings.Fields(strings.Replace(command, "192.168.0.1", ip+" --port "+port, 1))
+	output, code := runEnv(t, []string{"S7COMMCTL_AREA=M"}, args...)
+	if code != 0 {
+		t.Errorf("exit %d\n%s", code, output)
+	}
+	for _, v := range values {
+		if !strings.Contains(strings.ToUpper(output), v[1]) {
+			t.Errorf("no %s in\n%s", v[1], output)
+		}
+	}
+	if err := askToEnd(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, cmd); code != 0 {
+		t.Errorf("%v\n%s", cmd.ProcessState, &said)
+	}
+}
+
 // A stdout that takes nothing any more, with somebody who still holds it: serve cannot write
 // its last lines, and says so with the exit code.
 func TestServeStdoutBlocked(t *testing.T) {
@@ -338,7 +380,7 @@ func TestServeStdoutBlocked(t *testing.T) {
 	fill(t, w)
 	// An answer says that serve has the connection, and so a line for stdout.
 	ip, port, _ := strings.Cut(address, ":")
-	if output, code := run(t, "read", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "10", "--size", "4"); code != 0 || !strings.Contains(output, "success") {
+	if output, code := run(t, "read", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "10", "--size", "4", "--strict-read"); code != 0 || !strings.Contains(output, "success") {
 		t.Errorf("read: exit %d\n%s", code, output)
 	}
 	if err := askToEnd(cmd); err != nil {
@@ -469,7 +511,7 @@ func TestServeScriptForCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4"
+		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4 --strict-read"
 		failing = "exit 7"
 		lasting = "while [ -e tested ]; do sleep 0.1; done"
 	)

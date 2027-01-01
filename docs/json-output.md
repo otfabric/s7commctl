@@ -2,7 +2,7 @@
 
 The contract of `--format json` and `--format jsonl`. Field names and shapes are a public contract for scripts: a change is called out in RELEASE.md. Keys are snake_case, except in the frame events below. The values of `status` come from go-s7comm. Exit codes: [exitcodes.md](exitcodes.md).
 
-`S7COMMCTL_FORMAT` sets the default of `--format`. `--quiet` overrides the format on the commands that have it: it prints a bare value or nothing.
+`S7COMMCTL_FORMAT` sets the default of `--format`. `--quiet` overrides the format on the commands that have it: it prints a bare value or nothing. The `error` of `diagnostic` and `list blocks` is printed all the same.
 
 ## Envelope
 

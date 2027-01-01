@@ -369,7 +369,7 @@ func TestGenerateMarker(t *testing.T) {
 	for _, want := range []string{
 		"A download can keep the old values in the controller, and then an older program that can write still writes.",
 		"Stop such programs before the download.",
-		`compare these values with what "read --type dword" gives for the last 20 bytes`,
+		`compare these values with what "read --area DB --type dword" gives for the last 20 bytes`,
 		"start programs that can write only when all five are equal",
 	} {
 		if !strings.Contains(help, want) {

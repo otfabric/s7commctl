@@ -87,8 +87,8 @@ change of the data block or of who may write to it. This command only shows them
 
 A download can keep the old values in the controller, and then an older program that can write
 still writes. Stop such programs before the download. After it, compare these values with what
-"read --type dword" gives for the last 20 bytes of the data block, and start programs that can
-write only when all five are equal.
+"read --area DB --type dword" gives for the last 20 bytes of the data block, and start programs
+that can write only when all five are equal.
 
 ` + projectPathsUsageText + `
 

@@ -137,14 +137,14 @@ func (s diagnosticState) warn() {
 // of s is known, only JSON has an output.
 func (s diagnosticState) print(cfg config.DiagnosticConfig, err error) {
 	switch {
+	case strings.ToLower(cfg.Format) == output.FormatJSON: // also with --quiet, as a failed connection
+		printDiagnosticJSON(cfg, "known", s.fields(), fmt.Errorf("read diagnostic buffer failed: %w", err))
 	case cfg.Quiet:
 		if s.cpuErr == nil {
 			_, _ = fmt.Fprintln(os.Stdout, s.cpu.String())
 		} else {
 			s.warn()
 		}
-	case strings.ToLower(cfg.Format) == output.FormatJSON:
-		printDiagnosticJSON(cfg, "known", s.fields(), fmt.Errorf("read diagnostic buffer failed: %w", err))
 	case s.cpuErr == nil || s.protectionErr == nil:
 		s.printText()
 	}

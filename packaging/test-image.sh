@@ -51,7 +51,7 @@ ended() {
 # A client of this machine, through the port that Docker publishes.
 read_drive() {
 	address=$(docker port "$name" 1102/tcp | head -n 1)
-	"$s7commctl" read --ip "${address%:*}" --port "${address##*:}" --area DB --db 20 --offset 10 --size 4
+	"$s7commctl" read --ip "${address%:*}" --port "${address##*:}" --area DB --db 20 --offset 10 --size 4 --strict-read
 }
 
 # A name by which a shell is known, in a list of files.
