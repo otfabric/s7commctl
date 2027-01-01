@@ -612,7 +612,7 @@ s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 1 --offset 0 --size 4 -
 
 Every command that connects to a PLC (`identify`, `read`, `write`, `list`, `block`, `blocks`, `diagnostic`, `fingerprint`, `scan`, `record`, `probe rackslot`, `compare read`, `compare marker`, `profile` and `discover`) accepts two flags for how the TCP connection is opened:
 
-- `--proxy socks5://host:port` connects through a SOCKS5 proxy (RFC 1928, no authentication), for example an SSH jump host into the plant network (`ssh -D 1080 jumphost`). `socks5h://` sends host names to the proxy to resolve. Proxy credentials are not supported.
+- `--proxy socks5://host:port` connects through a SOCKS5 proxy (RFC 1928, no authentication), for example an SSH jump host into the plant network (`ssh -D 1080 jumphost`). `socks5h://` sends host names to the proxy to resolve. Proxy credentials are not supported: a value with them is refused, and is not printed.
 - `--source-addr <ip>` connects from that local address, on a host with several networks (an OT and an office interface, say).
 
 With both, the connection to the proxy is made from the source address.

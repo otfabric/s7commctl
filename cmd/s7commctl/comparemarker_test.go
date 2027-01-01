@@ -457,6 +457,7 @@ func TestCompareMarkerSaysWhichController(t *testing.T) {
 		return admitNoCOTP
 	}
 	px := socks5test.Start(t)
+	px.Forward = func(string) string { return net.JoinHostPort("127.0.0.1", p.port) }
 	port, _ := net.LookupPort("tcp", p.port)
 	for _, test := range []struct {
 		args   []string
@@ -479,6 +480,23 @@ func TestCompareMarkerSaysWhichController(t *testing.T) {
 		if got := field(t, runCLI(t, append(append(command, test.args...), "--format", "json")...).jsonOut(t), "target"); !reflect.DeepEqual(got, any(test.target)) {
 			t.Errorf("target %v, want %v", got, test.target)
 		}
+	}
+}
+
+// What is used is not what was given: a rack and a slot that were detected, and the port for 0.
+func TestCompareMarkerUsedIsNotGiven(t *testing.T) {
+	p := newFakePLC(t)
+	p.admit = func(rack, slot int) admission {
+		if rack == 2 && slot == 3 {
+			return admitOK
+		}
+		return admitNoCOTP
+	}
+	px := socks5test.Start(t)
+	px.Forward = func(string) string { return net.JoinHostPort("127.0.0.1", p.port) }
+	r := runCLI(t, "compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "192.0.2.1", "--proxy", px.URL(), "--port", "0", "--auto-rack-slot", "--brute-rack-slot", "--rack", "1", "--slot", "5")
+	if want := "Controller: 192.0.2.1, port 102, rack 2, slot 3 (detected), through " + px.URL() + "\n"; !strings.HasPrefix(r.stdout, want) {
+		t.Errorf("no %q in %q, %v", want, r.stdout, r.err)
 	}
 }
 

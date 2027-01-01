@@ -447,6 +447,25 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 }
 
+// A password in the proxy, here from the environment, is in no output.
+func TestProxyPasswordIsNotPrinted(t *testing.T) {
+	env := []string{"S7COMMCTL_PROXY=socks5://user:secret@127.0.0.1:9"}
+	for _, args := range [][]string{
+		{"compare", "marker", "testdata/drive/Drive.xml", "--manifest", "testdata/drive/manifest.json", "--ip", "127.0.0.1", "--format", "json"},
+		{"write", "--dangerous", "--force", "--value", "01", "--ip", "127.0.0.1"}, {"read", "--ip", "127.0.0.1"}, {"discover", "--cidr", "192.0.2.0/30"},
+		{"read", "--help"}, {"compare", "marker", "--help"}, {"discover", "--help"},
+	} {
+		output, code := runEnv(t, env, args...)
+		want := 2
+		if args[len(args)-1] == "--help" {
+			want = 0
+		}
+		if code != want || strings.Contains(output, "secret") {
+			t.Errorf("%v: exit %d\n%s", args, code, output)
+		}
+	}
+}
+
 // wantScript runs the script of EXAMPLES.md. What comes after it, which starts the programs that
 // write, runs only when the comparison ends with 0, and otherwise the script ends with its code.
 func wantScript(t *testing.T, script string, want int) {

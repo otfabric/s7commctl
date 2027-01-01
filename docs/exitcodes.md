@@ -19,7 +19,14 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 
 `diagnostic` has the code of the diagnostic buffer. When only the CPU state or the protection level cannot be read, it is 0 and the output has the reason; when the buffer cannot, it is 4, 5 or 6, also when the output has the other two.
 
-An interrupted `write` says in its error what is known of the value: `nothing was written`; `a part of it can be written`, when it needs more than one request; or `outcome unknown`, when a request was sent and its answer was not read. After the last two, read the value back before you write again.
+**A `write` that fails has not always written nothing.** Its error says what is known of the value, with each exit code:
+
+- `outcome unknown`: a request was sent and its answer was not read, for example with 4, 5 or 130.
+- `a part of it can be written`: the value needs more than one request, and one of them was refused or not sent.
+- `nothing was written`: an interrupt came before the request.
+- Without one of these, a value of one request was refused, or the error came before it, such as a connection that could not be made.
+
+After the first two, read the value back before you write again. A script that tries again after 4 or 5 has to do so too.
 
 A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
 
@@ -33,6 +40,7 @@ A process that the system ends has a code of the system: 137 after SIGKILL as a 
 | `read` interrupted | 0, or 1 with `--strict-read`, and the status `transport-error` | 130, no result |
 | `profile`, `fingerprint` or `diagnostic` interrupted between its requests, and `scan read-ranges` during its last read | 0, with a result in which the rest was missing | 130, no result |
 | `write` interrupted at its question | nothing, until somebody pressed Enter | 130 at once, nothing written |
+| The PLC ends the connection in place of an answer: `write`, `diagnostic`, `block info`, `block upload`, and `list db`, `list blocks` and `blocks` for one type | 6 | 4. `write` still says `outcome unknown` |
 
 ## Change in v0.15.0
 

@@ -6,10 +6,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/otfabric/go-cotp"
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/wire"
 )
@@ -132,5 +139,74 @@ func TestReadStatusCode(t *testing.T) {
 		if got := readStatusCode(tc.status); got != tc.want {
 			t.Errorf("readStatusCode(%s) = %d, want %d", tc.status, got, tc.want)
 		}
+	}
+}
+
+// A connection that the PLC ends in place of an answer is a lost one, in every command that has
+// one request or needs all of them. A write then also says that its outcome is unknown.
+func TestLostConnectionIsTransport(t *testing.T) {
+	for _, command := range [][]string{
+		{"write", "--dangerous", "--force", "--value", "01"}, {"write", "--dangerous", "--force", "--value", strings.Repeat("01", 500)},
+		{"write", "--dangerous", "--force", "--type", "bool", "--bit", "1", "--value", "true"},
+		{"diagnostic"}, {"list", "blocks", "--type", "DB"}, {"list", "db"}, {"blocks", "--type", "DB"},
+		{"block", "info", "--type", "DB", "--number", "1"}, {"block", "upload", "--type", "DB", "--number", "1"},
+		{"read", "--strict-read"}, {"compare", "marker", driveExport, "--manifest", driveManifest},
+	} {
+		t.Run(strings.Join(command[:min(len(command), 3)], " "), func(t *testing.T) {
+			p := newFakePLC(t)
+			p.upload = [][]byte{{1}}
+			p.onRequest, p.hangUpAt = func(int) bool { return true }, 2 // after the setup
+			r := runCLI(t, p.args(command...)...)
+			want := 4
+			if command[0] == "read" {
+				want = 1 // it has a result, and that is no success
+			}
+			if exitCode(r.err) != want {
+				t.Errorf("exit %d, want %d: %v", exitCode(r.err), want, r.err)
+			}
+			if command[0] == "write" && !errors.Is(r.err, client.ErrOutcomeUnknown) {
+				t.Errorf("%v", r.err)
+			}
+		})
+	}
+	for _, err := range []error{&cotp.DisconnectError{}, io.EOF, io.ErrUnexpectedEOF, client.ErrNotConnected} {
+		if got := exitCode(ExitRuntime(fmt.Errorf("x: %w", err))); got != 4 {
+			t.Errorf("%v: exit %d", err, got)
+		}
+	}
+	if got := exitCode(ExitRuntime(errors.Join(io.EOF, client.ErrProtocolFailure))); got != 6 {
+		t.Errorf("a protocol failure: exit %d", got)
+	}
+}
+
+// A signal after a command has done its work does not end the process as if it had not. The
+// process is this test again. It sends the signal to itself when Execute has returned, and waits
+// for what it does. On a slow machine that can be too short to see a failure, and never makes one.
+func TestSignalAfterTheWork(t *testing.T) {
+	const name = "S7COMMCTL_TEST_SIGNAL_AFTER"
+	if os.Getenv(name) != "" {
+		rootCmd.SetArgs([]string{"version"})
+		Execute()
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot send itself Ctrl-C there")
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run", "^TestSignalAfterTheWork$")
+	cmd.Env = append(os.Environ(), name+"=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, output)
 	}
 }

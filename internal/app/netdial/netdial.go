@@ -52,26 +52,25 @@ type socks5 struct {
 	base       net.Dialer
 }
 
+// parseProxy never has the value in an error, and no part of it: a name and a password can stand
+// in it, which are not supported, and in one that is not well formed they can be anywhere.
 func parseProxy(s string) (*socks5, error) {
 	u, err := url.Parse(s)
 	if err != nil {
-		return nil, fmt.Errorf("invalid --proxy %q: %w", s, err)
+		return nil, errors.New("invalid --proxy: want socks5://host:port")
 	}
 	if u.Scheme != "socks5" && u.Scheme != "socks5h" {
-		return nil, fmt.Errorf("invalid --proxy %q: the scheme must be socks5 or socks5h", s)
+		return nil, errors.New("invalid --proxy: the scheme must be socks5 or socks5h, as in socks5://host:port")
 	}
 	if u.User != nil {
-		return nil, fmt.Errorf("invalid --proxy %q: proxy credentials are not supported", s)
-	}
-	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("invalid --proxy %q: want socks5://host:port", s)
+		return nil, errors.New("invalid --proxy: proxy credentials are not supported")
 	}
 	host, port := u.Hostname(), u.Port()
-	if host == "" || port == "" {
-		return nil, fmt.Errorf("invalid --proxy %q: want socks5://host:port", s)
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" || host == "" || port == "" {
+		return nil, errors.New("invalid --proxy: want socks5://host:port")
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		return nil, fmt.Errorf("invalid --proxy %q: invalid port", s)
+		return nil, errors.New("invalid --proxy: invalid port")
 	}
 	return &socks5{addr: net.JoinHostPort(host, port), remoteName: u.Scheme == "socks5h"}, nil
 }

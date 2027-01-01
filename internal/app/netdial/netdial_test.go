@@ -80,6 +80,20 @@ func TestNewInvalid(t *testing.T) {
 	}
 }
 
+// A name and a password are refused, and no error has them, however the value is written.
+func TestNewKeepsSecrets(t *testing.T) {
+	for _, proxy := range []string{
+		"socks5://user:secret@127.0.0.1:1080", "socks5h://secret@127.0.0.1:1080", "http://user:secret@127.0.0.1:1080", "user:secret@127.0.0.1:1080",
+		"socks5:user:secret@127.0.0.1:1080", "socks5://user:secret@", "socks5://user:sec/secret@127.0.0.1:1080", "socks5://user:#secret@127.0.0.1:1080",
+		"socks5://user:%zzsecret@127.0.0.1:1080", "socks5://user:se cret secret@127.0.0.1:1080", "socks5://user:secret%40127.0.0.1:1080",
+		"socks5://user:secret\n@127.0.0.1:1080", "socks5://user:secret", "secret", "secret://127.0.0.1:1080", "socks5://127.0.0.1:1080?password=secret", "socks5://[::1:secret@",
+	} {
+		if d, err := New("", proxy); err == nil || d != nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "user") {
+			t.Errorf("New(%q): %v", proxy, err)
+		}
+	}
+}
+
 func TestSourceAddrBinds(t *testing.T) {
 	d, err := New("127.0.0.1", "")
 	if err != nil {

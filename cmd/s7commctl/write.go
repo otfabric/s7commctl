@@ -67,10 +67,9 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 
 	if !writeConfig.Force {
-		in, out := os.Stdin, os.Stderr
-		yes, err := unlessEnded(cmd.Context(), func() (bool, error) { return confirmWrite(in, out, writePrompt(writeConfig, area, plan)), nil }, nil)
+		yes, err := askWrite(cmd.Context(), os.Stdin, os.Stderr, writePrompt(writeConfig, area, plan))
 		if err != nil {
-			return ExitRuntime(fmt.Errorf("%w; nothing was written", cmd.Context().Err()))
+			return ExitRuntime(err)
 		}
 		if !yes {
 			return ExitUsage(fmt.Errorf("write aborted by user"))
@@ -80,13 +79,13 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	c := client.New(writeConfig.IP, opts...)
 
 	if err := c.Connect(cmd.Context()); err != nil {
-		return interruptedWrite(ExitConnect(fmt.Errorf("connect failed: %w", err)), true)
+		return failedWrite(ExitConnect(fmt.Errorf("connect failed: %w", err)), true)
 	}
 	defer func() { _ = c.Close() }()
 
 	if plan.str {
 		if err := checkStringFits(cmd.Context(), c, area, writeConfig); err != nil {
-			return interruptedWrite(err, true)
+			return failedWrite(err, true)
 		}
 	}
 	// The library sends what does not fit in one request in parts.
@@ -107,7 +106,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 		}, plan.data)
 	}
 	if err != nil {
-		return interruptedWrite(ExitRuntime(fmt.Errorf("write failed: %w", err)), oneRequest)
+		return failedWrite(ExitRuntime(fmt.Errorf("write failed: %w", err)), oneRequest)
 	}
 
 	if writeConfig.Quiet {
@@ -150,17 +149,23 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// interruptedWrite adds to the error of a write that an interrupt ended what the PLC has of the
-// value. The library says so itself when a request was sent and not answered. Without that
-// the interrupt came before a request: of one there is, nothing was sent.
-func interruptedWrite(err error, oneRequest bool) error {
+// failedWrite adds to the error of a write what the PLC has of the value. The library says so
+// itself when a request was sent and not answered. Otherwise, of more than one request the ones
+// before can be written, whatever the error is. An address that the library refuses, a usage
+// error, comes before all of them. Of a single request an interrupt came before it was sent, and
+// any other error says itself that it was refused.
+func failedWrite(err error, oneRequest bool) error {
 	e, ok := errors.AsType[*ExitError](err)
-	if !ok || !errors.Is(err, context.Canceled) || errors.Is(err, client.ErrOutcomeUnknown) {
-		return err
-	}
-	has := "nothing was written"
-	if !oneRequest {
+	has := ""
+	switch {
+	case !ok || errors.Is(err, client.ErrOutcomeUnknown) || e.Code == codeUsage:
+	case !oneRequest:
 		has = "the value needs more than one request, and a part of it can be written: read it back"
+	case errors.Is(err, context.Canceled):
+		has = "nothing was written"
+	}
+	if has == "" {
+		return err
 	}
 	return &ExitError{Code: e.Code, Err: fmt.Errorf("%w; %s", e.Err, has)}
 }
@@ -377,8 +382,27 @@ func writePrompt(cfg config.WriteConfig, area model.Area, plan writePlan) string
 		what, strings.ToLower(cfg.Type), value, plan.address, where, cfg.IP, port, conn)
 }
 
-func confirmWrite(in io.Reader, out io.Writer, prompt string) bool {
-	_, _ = fmt.Fprint(out, prompt)
+// askWrite asks the question, and waits for the answer until ctx ends. Then it ends the line of
+// the question, so that the error does not stand behind it.
+func askWrite(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
+	asked := make(chan struct{})
+	yes, err := unlessEnded(ctx, func() (bool, error) {
+		_, _ = fmt.Fprint(out, prompt)
+		close(asked)
+		return confirmWrite(in, out), nil
+	}, nil)
+	if err != nil {
+		select {
+		case <-asked:
+			_, _ = fmt.Fprintln(out)
+		default: // maybe out takes nothing
+		}
+		return false, fmt.Errorf("%w; nothing was written", ctx.Err())
+	}
+	return yes, nil
+}
+
+func confirmWrite(in io.Reader, out io.Writer) bool {
 	reader := bufio.NewReader(in)
 	line, err := reader.ReadString('\n')
 	if err != nil {

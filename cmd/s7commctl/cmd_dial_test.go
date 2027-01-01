@@ -82,17 +82,22 @@ func TestDialFlags_InvalidIsUsage(t *testing.T) {
 		{"probe", "rackslot", "--ip", "127.0.0.1"},
 		{"compare", "read", "--ip", "127.0.0.1", "--candidates", "0/1", "--area", "DB", "--size", "1"},
 		{"compare", "marker", driveExport, "--manifest", driveManifest, "--ip", "127.0.0.1"},
+		{"write", "--dangerous", "--force", "--value", "01", "--ip", "127.0.0.1"},
 		{"profile", "--ip", "127.0.0.1"},
 		{"discover", "--cidr", "192.0.2.0/30"},
 	}
 	for _, bad := range [][]string{
 		{"--proxy", "http://127.0.0.1:8080"},
-		{"--proxy", "socks5://user:pw@127.0.0.1:1080"},
+		{"--proxy", "socks5://user:secret@127.0.0.1:1080"},
 		{"--source-addr", "eth0"},
 	} {
 		for _, cmd := range commands {
 			t.Run(strings.Join(append(cmd[:1:1], bad...), " "), func(t *testing.T) {
-				runCLI(t, append(append([]string{}, cmd...), bad...)...).wantUsage(t, bad[0])
+				r := runCLI(t, append(append([]string{}, cmd...), bad...)...)
+				r.wantUsage(t, bad[0])
+				if strings.Contains(r.stdout+r.stderr+r.err.Error(), "secret") {
+					t.Errorf("the password is in the output: %q, %q, %v", r.stdout, r.stderr, r.err)
+				}
 			})
 		}
 	}

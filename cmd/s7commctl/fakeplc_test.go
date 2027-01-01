@@ -78,6 +78,9 @@ type fakePLC struct {
 	// together, Setup Communication too, after the PLC has done what it asks for and before the
 	// answer. When it returns false there is no answer.
 	onRequest func(n int) bool
+	// hangUpAt is the number of the request, as onRequest has it, in place of whose answer the
+	// PLC ends the connection. It needs an onRequest. 0 is none.
+	hangUpAt int
 
 	done     chan struct{} // closed by stop
 	stopOnce sync.Once
@@ -276,6 +279,9 @@ func (p *fakePLC) serve(conn net.Conn) {
 			p.mu.Unlock()
 			if !p.onRequest(n) {
 				continue
+			}
+			if n == p.hangUpAt {
+				return
 			}
 		}
 		if slow && !p.waitSlowAnswer() {

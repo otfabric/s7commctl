@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 
+	"github.com/otfabric/go-cotp"
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/wire"
 )
@@ -101,7 +103,9 @@ func classify(err error, def int) int {
 		errors.Is(err, wire.ErrTruncatedItemPayload), errors.Is(err, wire.ErrInvalidParamLength),
 		errors.Is(err, wire.ErrInvalidDataLength):
 		return codeProtocol
-	case errors.Is(err, client.ErrNotConnected), errors.As(err, &oe), errors.As(err, &ne):
+	case errors.Is(err, client.ErrNotConnected), errors.As(err, &oe), errors.As(err, &ne),
+		// The PLC, or something on the way, ended the connection.
+		errors.Is(err, cotp.ErrDisconnected), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return codeTransport
 	case errors.As(err, &pe):
 		return codeInternal

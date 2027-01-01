@@ -65,14 +65,15 @@ func init() {
 // Execute runs the CLI until it finishes or SIGINT or SIGTERM cancels it.
 func Execute() {
 	// First of all: a signal before this ends the process by itself.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Nothing gives the signals back: one that comes after the command has done its work must
+	// not end the process as if it had not.
+	ctx, _ := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	registerCompletions(rootCmd)
 	err := rootCmd.ExecuteContext(ctx)
 	if err != nil {
 		printError(ctx, os.Stderr, err)
 		os.Exit(exitCode(err))
 	}
-	stop()
 }
 
 // lateError is an error after which the process has to end soon, also when nobody takes its
