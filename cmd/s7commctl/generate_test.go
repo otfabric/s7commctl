@@ -334,6 +334,12 @@ func TestErrorText(t *testing.T) {
 	if got := errorText(exitInput(both)); got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
+	for format, want := range map[string]string{"x %w y %w": "x a\nb y c\nd", "x %[2]w y %[1]w": "x c\nd y a\nb"} { // in either order
+		two := fmt.Errorf(format, errors.Join(errors.New("a"), errors.New("b")), errors.Join(errors.New("c"), errors.New("d")))
+		if got := errorText(exitInput(two)); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
 	if got := errorText(&strange{"a\nb"}); got != `a\x0ab` { // with an inner error that it does not name
 		t.Errorf("%q", got)
 	}

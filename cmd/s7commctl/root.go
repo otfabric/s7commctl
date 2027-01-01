@@ -72,18 +72,23 @@ func Execute() {
 	// not end the process as if it had not.
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	execute(signals, os.Exit)
+}
+
+// execute is Execute with these signals. exit ends the process, and does not return.
+func execute(signals <-chan os.Signal, exit func(code int)) {
 	ctx, cancel := context.WithCancel(context.Background())
-	var work work
-	go work.watch(signals, cancel, func(err error) {
+	end := func(err error) {
 		printError(ctx, os.Stderr, err)
-		os.Exit(exitCode(err))
-	})
+		exit(exitCode(err))
+	}
+	var work work
+	go work.watch(signals, cancel, end)
 	registerCompletions(rootCmd)
 	err := rootCmd.ExecuteContext(ctx)
 	work.finish()
 	if err != nil {
-		printError(ctx, os.Stderr, err)
-		os.Exit(exitCode(err))
+		end(err)
 	}
 }
 

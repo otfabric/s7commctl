@@ -4,14 +4,17 @@ package s7commctl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/otfabric/go-s7comm/client"
 	"github.com/otfabric/go-s7comm/wire"
+	"github.com/otfabric/s7commctl/internal/socks5test"
 )
 
 // An error of a value in several requests: the library has no word for what came before it.
@@ -132,6 +135,42 @@ func TestUnusableWriteAnswer(t *testing.T) {
 type answerLater struct{ read func() }
 
 func (a answerLater) Read([]byte) (int, error) { a.read(); select {} }
+
+// takesNothing is a stderr that nobody reads.
+type takesNothing struct{ write func() }
+
+func (o takesNothing) Write([]byte) (int, error) { o.write(); select {} }
+
+// An interrupt while the question is not even printed: the line end for it would not be either.
+func TestAskWriteNotAsked(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	yes, err := askWrite(ctx, strings.NewReader("yes\n"), takesNothing{cancel}, "Write? ")
+	if yes || !errors.Is(err, context.Canceled) || !strings.HasSuffix(err.Error(), "; nothing was written") {
+		t.Errorf("%v, %v", yes, err)
+	}
+}
+
+// Without a port, read and write use 102, and say so.
+func TestDefaultPort(t *testing.T) {
+	p := newFakePLC(t)
+	px := socks5test.Start(t)
+	px.Forward = func(string) string { return net.JoinHostPort("127.0.0.1", p.port) }
+	for _, command := range [][]string{{"read", "--size", "1"}, {"write", "--dangerous", "--force", "--value", "01"}} {
+		r := runCLI(t, append(command, "--ip", "192.0.2.1", "--port", "0", "--proxy", px.URL(), "--format", "json")...).ok(t)
+		var got struct{ Target struct{ Port int } }
+		if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got.Target.Port != 102 {
+			t.Errorf("%v: port %d, %v\n%s", command, got.Target.Port, err, r.stdout)
+		}
+	}
+	for _, asked := range px.Requests() {
+		if asked.Port != 102 {
+			t.Errorf("%+v", asked)
+		}
+	}
+	if len(px.Requests()) == 0 {
+		t.Error("no connection through the proxy")
+	}
+}
 
 func TestAskWriteInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

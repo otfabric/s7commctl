@@ -290,6 +290,27 @@ func ends(t *testing.T, cmd *exec.Cmd) int {
 	return cmd.ProcessState.ExitCode() // -1 after a signal
 }
 
+// askAgainUntilItEnds asks the process to end every half a second, and returns its exit code. Not
+// twice only: the system can make one of two signals when the process did not take the first.
+func askAgainUntilItEnds(t *testing.T, cmd *exec.Cmd) int {
+	t.Helper()
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	asking.Go(func() {
+		for {
+			_ = askToEnd(cmd)
+			select {
+			case <-stop:
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	})
+	defer asking.Wait()
+	defer close(stop)
+	return ends(t, cmd)
+}
+
 // A reader of stdout that goes away ends serve with an exit code and not by SIGPIPE: with the
 // first line when it is not there from the start, and with the next line when it goes later.
 // Then stderr can be one that takes nothing.
@@ -445,24 +466,71 @@ func TestSecondSignalEndsWhatHangs(t *testing.T) {
 	if _, err := r.Read(make([]byte, 1)); err != nil { // it is at work now, and nobody reads on
 		t.Error(err)
 	}
-	// Not once only: the system can make one of two signals when the process did not take the first.
-	stop := make(chan struct{})
-	var asking sync.WaitGroup
-	asking.Go(func() {
-		for {
-			_ = askToEnd(cmd)
-			select {
-			case <-stop:
-				return
-			case <-time.After(500 * time.Millisecond):
-			}
-		}
-	})
-	code := ends(t, cmd)
-	close(stop)
-	asking.Wait()
-	if code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal" {
+	if code := askAgainUntilItEnds(t, cmd); code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal" {
 		t.Errorf("exit %d, want 130\n%s", code, &stderr)
+	}
+}
+
+// When stdout and stderr take nothing, the end of serve takes longer than the second after which
+// another signal ends other commands. serve keeps its own end, and its exit code.
+func TestServeIsNotEndedByASecondSignal(t *testing.T) {
+	r, w := pipe(t)
+	_, errW := pipe(t)
+	cmd := serveDrive(w, errW)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	address := listening(t, r)
+	fill(t, w)
+	fill(t, errW)
+	conn, err := net.Dial("tcp", address) // which makes a line
+	if err != nil {
+		t.Error(err)
+	} else {
+		_ = conn.Close()
+	}
+	start := time.Now()
+	if code := askAgainUntilItEnds(t, cmd); code != 10 {
+		t.Errorf("%v, want exit 10", cmd.ProcessState)
+	}
+	t.Logf("it ended after %v", time.Since(start)) // with less than a second it would be no test
+}
+
+// A write that the PLC has confirmed, and a stdout that takes nothing: the second signal ends it,
+// and the error says that the value was written.
+func TestSecondSignalAfterAWrite(t *testing.T) {
+	r, w := pipe(t)
+	var said bytes.Buffer
+	plc := serveDrive(w, &said)
+	if err := plc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ip, port, _ := strings.Cut(listening(t, r), ":")
+	_, full := pipe(t)
+	fill(t, full)
+	// Nothing tells when the write is done. When a signal came before that, the test waits longer.
+	for wait := 200 * time.Millisecond; ; wait *= 2 {
+		var stderr bytes.Buffer
+		cmd := endable(exec.Command(os.Getenv("S7COMMCTL_E2E_BIN"), "write", "--dangerous", "--force", "--ip", ip, "--port", port, "--area", "DB", "--db", "20", "--offset", "0", "--value", "00000001", "--timeout", "60000"))
+		cmd.Stdout, cmd.Stderr = full, &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(wait)
+		code := askAgainUntilItEnds(t, cmd)
+		if early := endedBySystem(cmd) || strings.Contains(stderr.String(), " failed: "); early && wait < 20*time.Second {
+			continue
+		}
+		if code != 130 || strings.TrimSpace(stderr.String()) != "Error: ended by a second signal; the value was written" {
+			t.Errorf("exit %d, want 130\n%s", code, &stderr)
+		}
+		break
+	}
+	if err := askToEnd(plc); err != nil {
+		t.Fatal(err)
+	}
+	if code := ends(t, plc); code != 0 {
+		t.Errorf("serve: %v\n%s", plc.ProcessState, &said)
 	}
 }
 
