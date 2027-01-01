@@ -70,6 +70,9 @@ func runFingerprint(cmd *cobra.Command, args []string) error {
 	protection, protErr := c.GetProtectionLevel(cmd.Context())
 	readRes, readErr := c.ReadMerkers(cmd.Context(), 0, 1)
 	_, uploadProbeErr := c.ListBlocks(cmd.Context(), model.BlockDB)
+	if err := cmd.Context().Err(); err != nil { // and no result with what an interrupt left out
+		return ExitRuntime(fmt.Errorf("fingerprint failed: %w", err))
+	}
 
 	view := &output.FingerprintView{
 		CPUType:            info.CPUType,
@@ -141,8 +144,10 @@ func accessRefused(r *client.ReadResult, err error) bool {
 	switch e.Class {
 	case wire.ErrClassApp, wire.ErrClassResource:
 		return e.Code == 0x04
-	case wire.ErrClassSupplies, wire.ErrClassAccess:
+	case wire.ErrClassSupplies:
 		return true
+	case wire.ErrClassAccess:
+		return e.Code != 0x01 && e.Code != 0x04 // an invalid address, and an invalid data type
 	}
 	return false
 }

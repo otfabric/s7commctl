@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -127,13 +128,23 @@ func errorText(err error) string {
 		text.WriteString(before + errorText(e))
 		rest = after
 	}
-	rest, suggested, _ := strings.Cut(rest, suggestions)
-	text.WriteString(output.Printable(rest))
-	if suggested != "" {
-		text.WriteString(suggestions + suggested)
-	}
+	rest, suggested := cutSuggestions(rest)
+	text.WriteString(output.Printable(rest) + suggested)
 	return text.String()
 }
 
-// suggestions is what cobra has between an unknown command and those that are like it.
-const suggestions = "\n\nDid you mean this?\n"
+// cutSuggestions cuts the commands that cobra suggests from its error for an unknown one. The
+// name of a file can have the same text in it, so each line has to be a command.
+func cutSuggestions(text string) (before, suggested string) {
+	const title = "\n\nDid you mean this?\n"
+	before, suggested, ok := strings.Cut(text, title)
+	if !ok || !strings.HasPrefix(before, `unknown command "`) {
+		return text, ""
+	}
+	for line := range strings.Lines(suggested) {
+		if !slices.ContainsFunc(rootCmd.Commands(), func(c *cobra.Command) bool { return line == "\t"+c.Name()+"\n" }) {
+			return text, ""
+		}
+	}
+	return before, title + suggested
+}

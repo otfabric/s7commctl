@@ -335,6 +335,12 @@ func TestErrorText(t *testing.T) {
 	if got := errorText(&strange{"a\nb"}); got != `a\x0ab` { // with an inner error that it does not name
 		t.Errorf("%q", got)
 	}
+	const title = "\n\nDid you mean this?\n"
+	for _, text := range []string{"no" + title + "\tserve\n", `unknown command "x"` + title + "\tserve\nError: x\n", `unknown command "x"` + title + "\t\x1b[31m\n"} {
+		if got := errorText(errors.New(text)); strings.Contains(got, "\n") || strings.Contains(got, "\x1b") {
+			t.Errorf("a text like that of cobra: %q", got)
+		}
+	}
 	r := runCLI(t, "serv")
 	if got := errorText(r.err); got != r.err.Error() || !strings.Contains(got, "\n\nDid you mean this?\n\tserve\n") {
 		t.Errorf("%q", got)

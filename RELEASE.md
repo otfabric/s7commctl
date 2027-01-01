@@ -43,6 +43,7 @@ The commands, and what to do when they are not equal, are in [EXAMPLES.md](EXAMP
   - **The lines that wait for stdout are bounded to 8 MiB.** Before, only their number was: a scenario with very long names and a stdout that nobody reads could need about 1 GiB of memory. What does not fit is counted as missing.
   - **`serve --check` with a port that cannot be,** such as 65536 or 00, is a usage error (exit 2). Before, it waited until `--timeout` and ended with 4, as if nobody listened yet. A signal also ends it when stdout takes nothing.
   - **A scenario of more than 1 MiB** is refused without reading up to 64 MiB of it first.
+- **Ctrl-C while `fingerprint` or `diagnostic` asks for the last values** ends it with 130 and no result. Before, it could print a result without them, with exit 0.
 - **A line end in the name of a file is written as `\x0a` in an error message,** in all commands. Before, such a name could put lines of its own on stderr.
 - **The documents and the help of `generate marker`** say that a download can keep the old marker, and how to check it: see above.
 - **`diagnostic` says why the CPU state is not known,** in `cpu_state_error` in JSON and in the text. Before, it was `UNKNOWN` without a reason. `cpu_state` stays a string and the exit code stays 0.

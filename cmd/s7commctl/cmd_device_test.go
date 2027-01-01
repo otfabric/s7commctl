@@ -868,7 +868,9 @@ func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
 		"no PUT/GET":              {fakeReply{class: 0x81, code: 0x04}, false},
 		"the same of an S7-300":   {fakeReply{class: 0x83, code: 0x04}, false},
 		"the error 0x8500":        {fakeReply{class: 0x85, code: 0x00}, false},
-		"an access error":         {fakeReply{class: 0x87, code: 0x02}, false},
+		"no access rights":        {fakeReply{class: 0x87, code: 0x00}, false},
+		"the address in 0x8701":   {fakeReply{class: 0x87, code: 0x01}, true},
+		"the type in 0x8704":      {fakeReply{class: 0x87, code: 0x04}, true},
 		"another error":           {fakeReply{class: 0x83, code: 0x01}, true},
 		"an error of no class":    {fakeReply{class: 0x82, code: 0x04}, true},
 		"an invalid address":      {fakeReply{ret: 0x05}, true},
@@ -904,6 +906,47 @@ func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
 			}
 			runCLI(t, p.args(args...)...).ok(t).has(t, "│ Write likely    │ "+likely+" ", "PUT/GET", "No write was tried")
 		})
+	}
+}
+
+// An interrupt during the later requests is an interrupt, also when one before it failed, and
+// what was not asked any more is no result.
+func TestInterruptedBetweenRequests(t *testing.T) {
+	for _, args := range [][]string{{"diagnostic"}, {"fingerprint"}, {"fingerprint", "--format", "json"}} {
+		for _, refused := range []bool{false, true} {
+			p := newFakePLC(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			p.szl = func(id, index uint16) fakeReply {
+				switch {
+				case id == wire.SZLProtectionInfo:
+					cancel()
+				case id == wire.SZLDiagBuffer && refused:
+					return fakeReply{ret: 0x05}
+				}
+				return defaultSZL(id, index)
+			}
+			r := runCLIContext(t, ctx, p.args(args...)...)
+			wantInterrupted(t, r)
+			if r.stdout != "" {
+				t.Errorf("%v: a result after an interrupt:\n%s", args, r.stdout)
+			}
+			cancel()
+		}
+	}
+	p := newFakePLC(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	p.szl = func(id, index uint16) fakeReply {
+		if id == wire.SZLProtectionInfo {
+			cancel()
+		}
+		return defaultSZL(id, index)
+	}
+	r := runCLIContext(t, ctx, p.args("diagnostic", "--format", "json")...)
+	wantInterrupted(t, r)
+	m := r.jsonOut(t)
+	if _, ok := m["result"]; ok || m["error"] == nil {
+		t.Errorf("%v", m)
 	}
 }
 

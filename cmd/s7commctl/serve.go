@@ -104,11 +104,12 @@ another program has the port, serve fails and --check is content. It goes with -
   s7commctl serve --project Tank.db --manifest tank.json --scenario scenario.json
   s7commctl serve --project ./export --listen 192.0.2.10:1102 --allow-client 192.0.2.30
   s7commctl serve --check`,
-	Args: cobra.NoArgs,
+	Args: func(cmd *cobra.Command, args []string) error { return late(cobra.NoArgs(cmd, args)) },
 	RunE: runServe,
 }
 
 func init() {
+	serveCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return late(err) })
 	config.RegisterFlags(serveCmd, &serveConf)
 	config.LoadFromEnv(&serveConf)
 	f := serveCmd.Flags()
@@ -121,10 +122,16 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// Without this a write to a stdout that nobody reads any more ends the process at once,
 	// with the twin still there. Now it is an error, also for stderr and until the end.
 	signal.Ignore(syscall.SIGPIPE)
-	if err := serveOrCheck(cmd, serveConf); err != nil {
-		return &lateError{err} // also of a start that failed: stderr can be one that takes nothing
+	return late(serveOrCheck(cmd, serveConf))
+}
+
+// late makes each error of serve a [lateError], also of a start that failed and of flags that
+// are wrong: stderr can be one that takes nothing.
+func late(err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	return &lateError{err}
 }
 
 func serveOrCheck(cmd *cobra.Command, c serveConfig) error {

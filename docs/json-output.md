@@ -66,7 +66,7 @@ Other failures print a message on stderr and nothing on stdout. Exception: once 
 
 `result`: `cpu_state` (string, `UNKNOWN` also when it could not be read), `cpu_state_error` (string: why the CPU state could not be read; null when it was read), `protection_level` (string, or null when it could not be read), `protection_error` (string: why the protection level could not be read; null when it was read), `diagnostic` with `total_count` and `entries`. An entry has `timestamp` and `description` (string or null), and `event_id`, `event_class` (the high nibble of the event ID, e.g. 4 for mode transitions), `priority` (priority class), `info1`, `info2` (numbers). `timestamp` is the entry's BCD time stamp as hex digits.
 
-When the diagnostic buffer cannot be read, there is an `error`, no `result`, and `known` with the same `cpu_state`, `cpu_state_error`, `protection_level` and `protection_error`. A failed connection gives an `error` alone.
+When the diagnostic buffer cannot be read, there is an `error`, no `result`, and `known` with the same `cpu_state`, `cpu_state_error`, `protection_level` and `protection_error`. A failed connection gives an `error` alone, and so does an interrupt.
 
 ### `list blocks`, `blocks`
 

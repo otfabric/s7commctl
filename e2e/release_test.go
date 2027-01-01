@@ -21,7 +21,7 @@ import (
 func TestReleaseBinaries(t *testing.T) {
 	dir := t.TempDir()
 	sums := map[string]string{}
-	content := map[string]string{"amd64": "of commit c0ffee, amd64", "arm64": "of commit c0ffee and not badc0de, arm64"}
+	content := map[string]string{"amd64": "#!/bin/sh\necho amd64 # c0ffee\n", "arm64": "#!/bin/sh\necho arm64 # c0ffee and not badc0de\n"}
 	for _, arch := range []string{"amd64", "arm64"} {
 		name := "s7commctl-1.2.3-linux-" + arch
 		f, err := os.Create(filepath.Join(dir, name+".tar.gz"))
@@ -68,9 +68,15 @@ func TestReleaseBinaries(t *testing.T) {
 		if (err == nil) != (c.want == "") || !strings.Contains(string(out), c.want) {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}
-		got, err := os.ReadFile(filepath.Join(context, "arm64", "s7commctl"))
-		if c.want == "" && string(got) != content["arm64"] || c.want != "" && err == nil {
-			t.Errorf("%s: %q, %v", name, got, err)
+		// The workflow runs one of them.
+		for _, arch := range []string{"amd64", "arm64"} {
+			if c.want != "" && arch == "amd64" {
+				continue // it can be there: the other one is what is wrong
+			}
+			got, err := exec.Command(filepath.Join(context, arch, "s7commctl")).Output()
+			if c.want == "" && string(got) != arch+"\n" || c.want != "" && err == nil {
+				t.Errorf("%s, %s: %q, %v", name, arch, got, err)
+			}
 		}
 	}
 }

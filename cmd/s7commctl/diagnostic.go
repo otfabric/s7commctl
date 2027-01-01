@@ -64,6 +64,13 @@ func runDiagnostic(cmd *cobra.Command, args []string) error {
 	diag, diagErr := c.ReadDiagBuffer(cmd.Context())
 	// The CPU can refuse one of these and answer the others.
 	state := readDiagnosticState(cmd.Context(), c)
+	if err := cmd.Context().Err(); err != nil { // and no result with what an interrupt left out
+		err = fmt.Errorf("read diagnostic buffer failed: %w", err)
+		if strings.ToLower(diagnosticConfig.Format) == output.FormatJSON {
+			printDiagnosticJSON(diagnosticConfig, "", nil, err)
+		}
+		return ExitRuntime(err)
+	}
 	if diagErr != nil {
 		state.print(diagnosticConfig, diagErr)
 		return ExitRuntime(fmt.Errorf("read diagnostic buffer failed: %w", diagErr))

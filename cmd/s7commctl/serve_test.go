@@ -578,7 +578,7 @@ func TestServeBlockedStderr(t *testing.T) {
 
 // Every error of serve has a message that holds up nothing.
 func TestServeErrorsAreLate(t *testing.T) {
-	for _, args := range [][]string{{"--format", "x"}, {"--project", "x", "--listen", "x"}, {"--check", "--listen", "x"}} {
+	for _, args := range [][]string{{"--format", "x"}, {"--project", "x", "--listen", "x"}, {"--check", "--listen", "x"}, {"--timeout=bad"}, {"--nothing"}, {"x"}} {
 		err := runCLI(t, append([]string{"serve"}, args...)...).err
 		if _, ok := errors.AsType[*lateError](err); !ok || exitCode(err) != 2 {
 			t.Errorf("%v: %T, %v", args, err, err)

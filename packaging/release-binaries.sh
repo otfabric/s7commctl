@@ -19,4 +19,5 @@ for arch in amd64 arm64; do
 		echo "release-binaries: $name is not of the commit $commit" >&2
 		exit 1
 	fi
+	chmod 0755 "$context/$arch/s7commctl"
 done
