@@ -23,6 +23,12 @@ A process that the system ends has a code of the system: 137 after SIGKILL as a 
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
 
+## Change in v0.18.0
+
+| Case | Before | Now |
+|---|---|---|
+| `read --quiet --strict-read` when the result is not a success | 0 | 1, as without `--quiet` |
+
 ## Change in v0.15.0
 
 | Case | Before | Now |

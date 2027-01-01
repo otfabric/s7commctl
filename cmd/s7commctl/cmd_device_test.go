@@ -5,8 +5,10 @@ package s7commctl
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +23,7 @@ import (
 	"github.com/otfabric/go-s7comm/model"
 	"github.com/otfabric/go-s7comm/wire"
 	"github.com/otfabric/s7commctl/internal/socks5test"
+	"github.com/spf13/cobra"
 )
 
 // usageCases are the validation failures every device command shares.
@@ -196,7 +199,84 @@ func TestRead_NonSuccessOutcomes(t *testing.T) {
 			if code := exitCodeOf(t, r.err); code != 1 {
 				t.Fatalf("exit code %d, want 1", code)
 			}
+
+			// With --quiet it is the same, and stdout has the bytes that came, or nothing.
+			came := ""
+			if len(tc.reply.data) > 0 {
+				came = hex.EncodeToString(tc.reply.data) + "\n"
+			}
+			if r := runCLI(t, p.args("read", "--size", "4", "--quiet")...).ok(t); r.stdout != came {
+				t.Errorf("quiet: %q, want %q", r.stdout, came)
+			}
+			if quiet := runCLI(t, p.args("read", "--size", "4", "--quiet", "--strict-read")...); exitCode(quiet.err) != 1 || quiet.err.Error() != r.err.Error() || quiet.stdout != came {
+				t.Errorf("quiet, strict: %v, %q; want %v, %q", quiet.err, quiet.stdout, r.err, came)
+			}
 		})
+	}
+}
+
+// --quiet takes output away and changes no exit code and no error, whatever the PLC does. Every
+// command that has the flag is here.
+func TestQuietChangesNoExitCode(t *testing.T) {
+	commands := [][]string{
+		{"read", "--strict-read"}, {"read"}, {"write", "--dangerous", "--force", "--value", "01"}, {"identify"}, {"fingerprint"},
+		{"diagnostic"}, {"list", "blocks"}, {"list", "db"}, {"blocks"}, {"block", "info", "--type", "DB", "--number", "1"},
+		{"block", "upload", "--type", "DB", "--number", "1"}, {"scan", "read-ranges", "--start", "0", "--end", "2", "--probe-size", "1"},
+		{"record", "--every-ms", "1", "--count", "2"}, {"compare", "marker", driveExport, "--manifest", driveManifest}, {"discover"},
+	}
+	var all func(c *cobra.Command)
+	all = func(c *cobra.Command) {
+		name := strings.Fields(c.CommandPath())[1:]
+		if c.Flags().Lookup("quiet") != nil && !slices.ContainsFunc(commands, func(args []string) bool { return slices.Equal(args[:min(len(name), len(args))], name) }) {
+			t.Errorf("%v has --quiet and is not tested", name)
+		}
+		for _, sub := range c.Commands() {
+			all(sub)
+		}
+	}
+	all(rootCmd)
+
+	refused := func(byte, int, int, int) fakeReply { return fakeReply{ret: wire.RetCodeAccessFault} }
+	for name, tc := range map[string]struct {
+		set    func(p *fakePLC)
+		strict int // the exit code of read --strict-read
+	}{
+		"it answers": {func(p *fakePLC) { p.upload = [][]byte{{0xDE, 0xAD}} }, 0},
+		"it refuses": {func(p *fakePLC) {
+			p.read, p.writeRet = refused, wire.RetCodeAccessFault
+			p.szl = func(uint16, uint16) fakeReply { return fakeReply{ret: wire.RetCodeAccessFault} }
+		}, 1},
+		"it is silent": {func(p *fakePLC) { p.slowAnswer = 30 * time.Second }, 1},
+	} {
+		for _, command := range commands {
+			t.Run(name+", "+strings.Join(command[:min(2, len(command))], " "), func(t *testing.T) {
+				p := newFakePLC(t)
+				tc.set(p)
+				timeout := "10000"
+				if p.slowAnswer > 0 {
+					timeout = "200"
+				}
+				args := append(p.args(command...), "--timeout", timeout)
+				switch command[0] {
+				case "record":
+					args = append(args, "--output", filepath.Join(t.TempDir(), "rec"))
+				case "discover": // it has no --port
+					px := socks5test.Start(t)
+					px.Forward = func(string) string { return net.JoinHostPort("127.0.0.1", p.port) }
+					args = append(slices.Clone(command), "--cidr", "192.0.2.1/32", "--timeout", timeout, "--proxy", px.URL())
+				}
+				loud, quiet := runCLI(t, args...), runCLI(t, append(args, "--quiet")...)
+				if exitCode(loud.err) == codeUsage {
+					t.Fatal(loud.err)
+				}
+				if exitCode(loud.err) != exitCode(quiet.err) || fmt.Sprint(loud.err) != fmt.Sprint(quiet.err) {
+					t.Errorf("%d, %v\nwith --quiet: %d, %v", exitCode(loud.err), loud.err, exitCode(quiet.err), quiet.err)
+				}
+				if slices.Contains(command, "--strict-read") && exitCode(quiet.err) != tc.strict {
+					t.Errorf("exit code %d, want %d", exitCode(quiet.err), tc.strict)
+				}
+			})
+		}
 	}
 }
 
