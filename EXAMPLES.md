@@ -672,12 +672,14 @@ The scenario counts `Drive.Hours` and `Drive.Setpoint` up, and refuses the first
 s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 20 --offset 6 --size 4 --type dint
 ```
 
-In a CI job, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0:
+In a CI job, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0. It can run with `bash -e`, as a step of GitHub Actions does:
 
 ```bash
 : > serve.jsonl # without the address of an earlier run
 s7commctl serve --project ./export --manifest plant.json --scenario scenario.json --listen 127.0.0.1:0 --format jsonl >> serve.jsonl &
 pid=$!
+trap 'kill "$pid" 2> /dev/null || true' EXIT # however the script ends
+result=0
 address=
 for _ in $(seq 100); do
   address=$(head -n 1 serve.jsonl | jq -r 'select(.event == "Listening") | .address' 2> /dev/null) || address=
@@ -691,8 +693,7 @@ if [ -z "$address" ]; then
   exit 1
 fi
 
-S7_ADDRESS=$address go test ./... # your tests, which connect to $S7_ADDRESS
-result=$?
+S7_ADDRESS=$address go test ./... || result=$? # your tests, which connect to $S7_ADDRESS
 
 kill "$pid"
 wait "$pid" || result=1

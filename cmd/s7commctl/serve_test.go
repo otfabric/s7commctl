@@ -472,7 +472,9 @@ func TestServeBlockedStderr(t *testing.T) {
 	free := make(chan struct{})
 	defer close(free)
 	blocked := writerFunc(func(b []byte) (int, error) { <-free; return len(b), nil })
+	// There are two texts for stderr: what is missing, and that the address is no loopback one.
 	c := tank(t, tankBlock)
+	c.Listen, c.clients = "0.0.0.0:0", []string{"127.0.0.1"}
 	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,"cycle":"5ms",
 		"signals":[{"symbol":"Tank.Level","form":"ramp","from":0,"to":600,"over":"600s"}],
 		"faults":[{"name":"later","kind":"refuse","code":"0x03","areas":["DB"],"from":"300s","until":"301s"}]}`}), "s.json")
@@ -486,8 +488,9 @@ func TestServeBlockedStderr(t *testing.T) {
 		done <- err
 	}()
 	lines := bufio.NewReader(r)
+	late := time.AfterFunc(30*time.Second, func() { _ = r.CloseWithError(errors.New("it does not listen")) })
 	first, err := lines.ReadString('\n')
-	if err != nil {
+	if late.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	var has servedRecord
@@ -499,7 +502,7 @@ func TestServeBlockedStderr(t *testing.T) {
 		b, _ := io.ReadAll(lines)
 		rest <- string(b)
 	}()
-	plc, err := (&serving{address: has.Address}).connect(t)
+	plc, err := (&serving{address: strings.Replace(has.Address, "0.0.0.0", "127.0.0.1", 1)}).connect(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,20 +517,69 @@ func TestServeBlockedStderr(t *testing.T) {
 		t.Errorf("%v after %v\n%s", err, time.Since(stop), events)
 	}
 
-	// A start that is refused waits for its list to be read, until a signal comes.
+	// A start that is refused waits for its list to be read until a signal comes, and longer
+	// than the end of one that served.
 	c.project = []string{projectDir(t, map[string]string{"Tank.db": strings.Replace(tankBlock, "20.0", "nonsense", 1)})}
 	c.Scenario = ""
 	ctx, cancel = context.WithCancel(t.Context())
 	go func() { done <- serve(ctx, c, true, io.Discard, blocked) }()
 	select {
 	case err := <-done:
-		t.Errorf("it did not wait: %v", err)
-	case <-time.After(50 * time.Millisecond):
+		t.Fatalf("it did not wait: %v", err)
+	case <-time.After(serveNotesEnd + 500*time.Millisecond):
 	}
 	cancel()
 	if err := <-done; exitCode(err) != 3 {
 		t.Error(err)
 	}
+}
+
+// Nothing that takes time is between the time zero of the scenario and the listener. An event
+// has its time since then, so its timestamp tells when that was. A slow machine can be late once,
+// but something in between is there each time: so one short time of many is enough.
+func TestServeTimeZero(t *testing.T) {
+	const most = 100 * time.Millisecond
+	c := tank(t, tankBlock)
+	var faults []string
+	for i := range 20 { // the event that is told first after it happened counts
+		faults = append(faults, fmt.Sprintf(`{"name":"f%d","kind":"refuse","code":"0x03","areas":["DB"],"from":"%dms"}`, i, i))
+	}
+	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,"faults":[` + strings.Join(faults, ",") + `]}`}), "s.json")
+	var took []time.Duration
+	for range 30 {
+		s := startServe(t, c)
+		time.Sleep(30 * time.Millisecond) // until they have begun; fewer do as well
+		events, err := s.stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		listening, err := time.Parse(time.RFC3339Nano, field(t, s.first, "timestamp").(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var zero time.Time
+		for line := range strings.Lines(events) {
+			var e serveRecord
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatal(err)
+			}
+			at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+			elapsed, err2 := time.ParseDuration(e.Elapsed)
+			if err := errors.Join(err, err2); err != nil {
+				t.Fatalf("%v in %s", err, line)
+			}
+			if at = at.Add(-elapsed); zero.IsZero() || at.Before(zero) {
+				zero = at
+			}
+		}
+		if zero.IsZero() {
+			continue // no event yet
+		}
+		if took = append(took, listening.Sub(zero)); took[len(took)-1] < most {
+			return
+		}
+	}
+	t.Errorf("from the time zero to the listener: %v, want less than %v once", took, most)
 }
 
 func TestPrintError(t *testing.T) {

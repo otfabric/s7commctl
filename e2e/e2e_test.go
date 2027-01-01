@@ -432,8 +432,9 @@ func TestServeGeneratedWrite(t *testing.T) {
 	}
 }
 
-// The script for a CI job in EXAMPLES.md, as it is there. "go" is one of the test, which
-// reads from the address that the script gives it.
+// The script for a CI job in EXAMPLES.md, as it is there, with the options that a CI system
+// gives to bash. "go" is one of the test, which reads from the address that the script gives it.
+// However the script ends, no serve is left.
 func TestServeScriptForCI(t *testing.T) {
 	text, err := os.ReadFile("../EXAMPLES.md")
 	if err != nil {
@@ -449,47 +450,104 @@ func TestServeScriptForCI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, good := range map[string]bool{"good": true, "refused": false} {
-		dir := t.TempDir()
-		project, err := os.ReadFile("testdata/drive/Drive.xml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !good {
-			project = project[:len(project)/2]
-		}
-		if err := os.Mkdir(filepath.Join(dir, "export"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		files := map[string][]byte{"export/Drive.xml": project,
-			"serve.jsonl": []byte(`{"event":"Listening","address":"127.0.0.1:1"}` + "\n"), // of an earlier run
-			"go":          []byte("#!/bin/sh\necho \"$S7_ADDRESS\" > tested\ns7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4\n")}
-		for to, from := range map[string]string{"plant.json": "manifest.json", "scenario.json": "scenario.json"} {
-			if files[to], err = os.ReadFile(filepath.Join("testdata/drive", from)); err != nil {
+	const (
+		good    = "s7commctl read --ip 127.0.0.1 --port \"${S7_ADDRESS##*:}\" --area DB --db 20 --size 4"
+		failing = "exit 7"
+		lasting = "while [ -e tested ]; do sleep 0.1; done"
+	)
+	for _, c := range []struct {
+		name, options, tests string
+		refused              bool
+		code                 int // of the script; -1 is the signal that it gets
+	}{
+		{"good", "-c", good, false, 0},
+		{"good, -e", "-ec", good, false, 0},
+		{"refused", "-c", good, true, 1},
+		{"refused, -e", "-ec", good, true, 1},
+		{"failing", "-c", failing, false, 7},
+		{"failing, -e", "-ec", failing, false, 7},
+		{"failing, -e and pipefail", "-eo pipefail -c", failing, false, 7},
+		{"SIGTERM", "-c", lasting, false, -1},
+		{"SIGTERM, -e", "-ec", lasting, false, -1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			project, err := os.ReadFile("testdata/drive/Drive.xml")
+			if err != nil {
 				t.Fatal(err)
 			}
-		}
-		for to, b := range files {
-			if err := os.WriteFile(filepath.Join(dir, to), b, 0o700); err != nil {
+			if c.refused {
+				project = project[:len(project)/2]
+			}
+			if err := os.Mkdir(filepath.Join(dir, "export"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if err := os.Symlink(bin, filepath.Join(dir, "s7commctl")); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command("bash", "-c", script)
-		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-		out, err := cmd.CombinedOutput()
-		tested, _ := os.ReadFile(filepath.Join(dir, "tested"))
-		if (err == nil) != good || (len(tested) > 0) != good || !good && !strings.Contains(string(out), "the simulated controller did not start\n") {
-			t.Errorf("%s: %v, tested at %q\n%s", name, err, tested, out)
-		}
-		if good {
-			if conn, err := net.Dial("tcp", strings.TrimSpace(string(tested))); err == nil {
+			files := map[string][]byte{"export/Drive.xml": project,
+				"serve.jsonl": []byte(`{"event":"Listening","address":"127.0.0.1:1"}` + "\n"), // of an earlier run
+				"go":          []byte("#!/bin/sh\necho \"$S7_ADDRESS\" > address && mv address tested\n" + c.tests + "\n")}
+			for to, from := range map[string]string{"plant.json": "manifest.json", "scenario.json": "scenario.json"} {
+				if files[to], err = os.ReadFile(filepath.Join("testdata/drive", from)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for to, b := range files {
+				if err := os.WriteFile(filepath.Join(dir, to), b, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(bin, filepath.Join(dir, "s7commctl")); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			cmd := exec.Command("bash", append(strings.Fields(c.options), script)...)
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &out, 20*time.Second
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			tested := filepath.Join(dir, "tested")
+			if c.code == -1 {
+				for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat(tested); err == nil {
+						break
+					} else if time.Now().After(end) {
+						_ = cmd.Process.Kill()
+						t.Fatal("the tests did not begin")
+					}
+				}
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.code != -1 {
+				_ = cmd.Wait()
+			}
+			address, _ := os.ReadFile(tested)
+			if c.code == -1 {
+				_ = os.Remove(tested) // which ends the tests of the script
+				_ = cmd.Wait()
+			}
+			if code := cmd.ProcessState.ExitCode(); code != c.code {
+				t.Errorf("exit %d, want %d\n%s", code, c.code, &out)
+			}
+			if (len(address) > 0) == c.refused || strings.Contains(out.String(), "the simulated controller did not start\n") != c.refused {
+				t.Errorf("tested at %q\n%s", address, &out)
+			}
+			if c.refused {
+				return
+			}
+			// After a signal the script does not wait for serve.
+			for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				conn, err := net.Dial("tcp", strings.TrimSpace(string(address)))
+				if err != nil {
+					break
+				}
 				_ = conn.Close()
-				t.Error("serve still runs")
+				if c.code != -1 || time.Now().After(end) {
+					t.Fatal("serve still runs")
+				}
 			}
-		}
+		})
 	}
 }
 
