@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/otfabric/s7commctl/internal/app/output"
 )
 
 const (
@@ -345,6 +347,81 @@ func TestErrorText(t *testing.T) {
 	if got := errorText(r.err); got != r.err.Error() || !strings.Contains(got, "\n\nDid you mean this?\n\tserve\n") {
 		t.Errorf("%q", got)
 	}
+}
+
+// Whatever a name is, the text for the terminal is the printable one of the error, and a line
+// ends only between two joined errors.
+func FuzzErrorText(f *testing.F) {
+	for shape := range byte(8) {
+		f.Add("EOF\nio: read/write on closed pipe", "a", shape)
+		f.Add("x", "EOF\nio: read/write on closed pipe", shape)
+		f.Add("x\nEOF", "x", shape)
+		f.Add("unknown command \"x\"\n\nDid you mean this?\n\tserve\n", "", shape)
+		f.Add("a\x1b[31m\u009b\xff", "\n", shape)
+	}
+	f.Fuzz(func(t *testing.T, name, other string, shape byte) {
+		// A tree has an error and where in its text the line ends between joined ones are.
+		type tree struct {
+			err  error
+			ends []int
+		}
+		leaf := func(text string) tree { return tree{err: errors.New(text)} }
+		join := func(parts ...tree) tree {
+			var errs []error
+			var ends []int
+			at := 0
+			for i, p := range parts {
+				if i > 0 {
+					ends = append(ends, at)
+					at++
+				}
+				for _, e := range p.ends {
+					ends = append(ends, at+e)
+				}
+				errs, at = append(errs, p.err), at+len(p.err.Error())
+			}
+			return tree{errors.Join(errs...), ends}
+		}
+		wrap := func(before string, in tree, after string) tree {
+			out := tree{err: fmt.Errorf("%s: %w: %s", before, in.err, after)}
+			for _, e := range in.ends {
+				out.ends = append(out.ends, len(before)+2+e)
+			}
+			return out
+		}
+		closed := join(leaf(io.EOF.Error()), leaf(io.ErrClosedPipe.Error()))
+		two := fmt.Errorf("%s: %w: %w", name, closed.err, errors.New(other))
+		made := []tree{
+			leaf(name),
+			join(leaf(name), leaf(other)),
+			wrap(name, closed, other),
+			wrap(other, join(leaf(name), leaf("b")), name),
+			join(wrap(name, closed, ""), leaf(other)),
+			wrap(name, wrap(other, closed, name), other),
+			{two, []int{len(name) + 2 + len("EOF")}},
+			{err: &strange{name}},
+		}[int(shape)%8]
+		whole := made.err.Error()
+		got := errorText(exitInput(made.err))
+		if flat := strings.ReplaceAll(got, "\n", `\x0a`); flat != output.Printable(whole) {
+			t.Fatalf("%q is not the text of %q", got, whole)
+		}
+		may := map[int]bool{} // in the printable text without line ends
+		for _, e := range made.ends {
+			may[len(output.Printable(whole[:e]))] = true
+		}
+		at := 0
+		for _, c := range []byte(got) {
+			if c != '\n' {
+				at++
+				continue
+			}
+			if !may[at] {
+				t.Fatalf("a line end in %q that is not between joined errors: %q", whole, got)
+			}
+			at += len(`\x0a`)
+		}
+	})
 }
 
 type strange struct{ text string }
