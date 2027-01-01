@@ -96,7 +96,7 @@ func runWrite(cmd *cobra.Command, args []string) error {
 	}
 	// The library sends what does not fit in one request in parts.
 	oneRequest := plan.bit >= 0 || len(plan.data) <= (c.ConnectionInfo().PDUSize-wire.WriteVarRequestOverhead)&^1
-	signalMeanwhile.Store(new("the outcome of the write is unknown; " + unknownAdvice))
+	signalMeanwhile.Store(new("the outcome of the write is unknown; " + afterUnknown(oneRequest)))
 	if plan.bit >= 0 {
 		err = c.WriteBit(cmd.Context(), model.BitAddress{
 			Area:       area,
@@ -162,6 +162,16 @@ func runWrite(cmd *cobra.Command, args []string) error {
 // the same before.
 const unknownAdvice = "do not repeat it automatically: read the value back, which shows what it is now, not whether this write was carried out"
 
+// partWritten is for a value that the library sends in parts: those before a fault are written.
+const partWritten = "the value needs more than one request, and a part of it can be written"
+
+func afterUnknown(oneRequest bool) string {
+	if oneRequest {
+		return unknownAdvice
+	}
+	return partWritten + "; " + unknownAdvice
+}
+
 // failedWrite adds to the error of a write what the PLC has of the value. Only two kinds of error
 // say that a request changed nothing: one that came before it was sent, and a clear refusal.
 // After every other one it is not known, also when there was an answer that cannot be used. Of
@@ -171,11 +181,11 @@ func failedWrite(err error, oneRequest bool) error {
 	case exitCode(err) == codeUsage: // the library refuses the address before the first request
 		return err
 	case errors.Is(err, client.ErrOutcomeUnknown): // the library says so itself
-		return addToError(err, unknownAdvice)
+		return addToError(err, afterUnknown(oneRequest))
 	case !refused(err) && !notSent(err):
-		return addToError(err, "outcome unknown: the write request was sent, and its answer cannot be used; "+unknownAdvice)
+		return addToError(err, client.ErrOutcomeUnknown.Error()+"; "+afterUnknown(oneRequest))
 	case !oneRequest:
-		return addToError(err, "the value needs more than one request, and a part of it can be written: read it back")
+		return addToError(err, partWritten+": read it back")
 	case refused(err):
 		return err
 	}

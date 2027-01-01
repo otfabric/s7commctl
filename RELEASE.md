@@ -1,16 +1,18 @@
 # s7commctl Releases
 
-## v0.18.1
+## v0.19.0
 
 **Date:** not released
 **Previous release:** v0.18.0
 
-`write` says more clearly what to do when it is not known whether the PLC carried it out. Built on go-s7comm v0.33.0 (was v0.32.0). No command, flag, JSON output or exit code changes. Nothing in this release was tested with a physical controller.
+`write` says more clearly what to do when it is not known whether the PLC carried it out. Built on go-s7comm v0.33.0 (was v0.32.0). No command, flag or JSON output changes, and one exit code for an answer that no PLC is known to give: see below. Nothing in this release was tested with a physical controller.
 
 ### Changed
 
 - **After `outcome unknown`, the error of `write` says not to repeat it automatically,** and what reading the value back is good for: it shows what the value is now, not whether this write was carried out. The program in the PLC or another client can have changed it since, and it can have been the same before. Until now the error only said to read the value back. The same is said after a second Ctrl-C during a write, and in the help of `write`.
-- **An answer that cannot be used has the same text as one that did not come:** `outcome unknown: the write request was sent, and no answer says what became of it`. Before, there were two texts, which ended in `its answer was not read` and `its answer cannot be used`. Both still begin with `outcome unknown: the write request was sent, and`, except that there was no `and` in the first one. A script that compares the text should look for `outcome unknown` only.
+- **For a value that needs more than one request it also says that a part of it can be written.** The requests before the one without a usable answer are written, so the PLC can have a mix of the old and the new value. Before, this was said only when the PLC refused a request or one was not sent.
+- **An answer to `write` with more than one result for the one value is `outcome unknown`, with exit code 6.** Before, it was a success with 0 when all results were. No PLC is known to answer so.
+- **An answer that cannot be used has the same text as one that did not come:** `outcome unknown: the write request was sent, and no answer says what became of it`. Before, there were two texts, which ended in `its answer was not read` and `its answer cannot be used`. A script that looks at the text should look for `outcome unknown` only.
 
 ### Fixed
 
@@ -22,7 +24,7 @@ go-s7comm v0.18.0 to v0.32.0 has a fault in `WriteMulti` and `ReadMulti`: the fi
 
 ### Tests
 
-- An answer to `write` with the undefined result code `0x00`, for each kind of value, is an unknown outcome.
+- An answer to `write` with the undefined result code `0x00`, and one with two results, for each kind of value and in the first and the second part of a long one.
 
 ---
 
