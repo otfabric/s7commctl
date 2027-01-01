@@ -62,7 +62,8 @@ var serveCmd = &cobra.Command{
 	Short: "Simulate a controller from a TIA Portal project, for tests of clients",
 	Long: `Run a simulated controller for development and tests. It is made from the files that TIA
 Portal exports: it has the data blocks with standard access, their start values and the areas
-of the PLC tags, and clients of classic S7comm can read and write them. A signal ends it.
+of the PLC tags, and clients of classic S7comm can read and write them. A signal ends it, and
+on Windows Ctrl-C or Ctrl-Break.
 
 IT IS A SIMULATOR AND NO PLC. It runs no PLC program, has no timing of a CPU, and is not
 PLCSIM. A client that works with it fits the export. That is no evidence that it works with a

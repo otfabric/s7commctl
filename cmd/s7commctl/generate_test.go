@@ -190,7 +190,7 @@ func TestGenerateGoErrors(t *testing.T) {
 		{2, "has a name already", []string{dir, "--rename", "Motor=A", "--rename", "Motor=B"}},
 		{2, "gen: name", []string{dir, "--rename", "Nothing=A"}},
 		{2, "no data block and no tag Nothing", []string{dir, "--name", "Nothing"}},
-		{3, "no such file", []string{filepath.Join(dir, "no.db")}},
+		{3, noSuchFile(t), []string{filepath.Join(dir, "no.db")}},
 		{3, "18 bytes in the manifest", []string{dir, "--manifest", manifestFile(t, `"Motor": {"number": 12, "size": 18}`)}},
 		{3, "gen: not writable", []string{dir, "--writable", "Motor.Count"}},
 		{3, "ExternalWritable", append(drive[:3:3], "--writable", "Drive.Hours")},
@@ -346,7 +346,7 @@ func TestGenerateMarker(t *testing.T) {
 	runCLI(t, "generate", "marker", dir, "--block", "Motor", "--format", "xml").exits(t, 2, "unknown format")
 	runCLI(t, "generate", "marker", dir, "--block", "Pump").exits(t, 2, `no data block "Pump"`)
 	runCLI(t, "generate", "marker", dir, "--block", "Motor").exits(t, 3, "gen: not writable")
-	runCLI(t, "generate", "marker", filepath.Join(dir, "no.db"), "--block", "Motor").exits(t, 3, "no such file")
+	runCLI(t, "generate", "marker", filepath.Join(dir, "no.db"), "--block", "Motor").exits(t, 3, noSuchFile(t))
 }
 
 // badFile fails as a full disk does.

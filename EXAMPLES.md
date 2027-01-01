@@ -367,7 +367,7 @@ s7commctl diagnostic --ip 192.168.0.1 --rack 0 --slot 0
 s7commctl diagnostic --ip 192.168.0.1 --rack 0 --slot 0 --format json
 ```
 
-*Output depends on device; some targets may return EOF during diagnostic read.*
+*Output depends on device; some targets may return EOF during diagnostic read.* A PLC that refuses one of the three still gives the others: the output has them, and the reason for the one that is missing.
 
 ---
 
@@ -380,7 +380,7 @@ s7commctl fingerprint --ip 192.168.0.1 --rack 0 --slot 0
 s7commctl fingerprint --ip 192.168.0.1 --format json
 ```
 
-*Uses identify internally; output depends on device support.*
+*Uses identify internally; output depends on device support.* `Write likely` is concluded from the protection level alone, and no write is tried.
 
 ---
 
@@ -672,7 +672,7 @@ The scenario counts `Drive.Hours` and `Drive.Setpoint` up, and refuses the first
 s7commctl read --ip 127.0.0.1 --port 1102 --area DB --db 20 --offset 6 --size 4 --type dint
 ```
 
-In a CI job, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0. It can run with `bash -e`, as a step of GitHub Actions does:
+In a CI job on Linux or macOS, let the system choose a free port, and take the address from the first line of the process that was just started. A fixed port with `--check` can find another program there: `serve` fails then, and `--check`, which does not know who listens, is content. This script for bash fails when `serve` ended or said nothing within 10 seconds, and ends its own `serve` afterwards, which exits with 0. It can run with `bash -e`, as a step of GitHub Actions does:
 
 ```bash
 : > serve.jsonl # without the address of an earlier run
@@ -699,6 +699,8 @@ kill "$pid"
 wait "$pid" || result=1
 exit "$result"
 ```
+
+In a container, where the port is free anyway, the image and its health check do most of that: [docs/container.md](docs/container.md#in-ci). What ends it on Windows: [docs/commands.md](docs/commands.md#the-end-of-serve-on-windows).
 
 What the scenario did, from that output. A fault that never happened tests nothing:
 

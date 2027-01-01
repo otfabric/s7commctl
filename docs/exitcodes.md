@@ -13,7 +13,11 @@ s7commctl's exit codes are a script-facing contract (`cmd/s7commctl/exit.go`). T
 | 6 | protocol | The PLC refused the request (for example a write to a write-protected DB, item code `0x03`), or a malformed response or protocol failure |
 | 9 | permission | The operating system refused an operation, for example binding port 102 or reading a file of a project or writing the `--output` of `generate go` |
 | 10 | internal | An output file could not be opened or written; for `serve`, stdout takes nothing any more or its reader went away, the scenario cannot go on, or the simulated controller did not end in time |
-| 130 | interrupted | SIGINT or SIGTERM before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end |
+| 130 | interrupted | SIGINT or SIGTERM, on Windows Ctrl-C or Ctrl-Break, before a result. `record` stopped this way ends with 0, and so does `serve`, also before it listens: that is its normal end |
+
+`diagnostic` has the code of the diagnostic buffer. When only the CPU state or the protection level cannot be read, it is 0 and the output has the reason; when the buffer cannot, it is 4, 5 or 6, also when the output has the other two.
+
+A process that the system ends has a code of the system: 137 after SIGKILL as a shell reports it, and on Windows 1 after `taskkill /F`. What ends `serve` on Windows: [commands.md](commands.md#the-end-of-serve-on-windows).
 
 `S7COMMCTL_FORMAT` sets the default of `--format`; `S7COMMCTL_OUTPUT_FORMAT` is accepted too and `S7COMMCTL_FORMAT` wins.
 

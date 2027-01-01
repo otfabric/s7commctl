@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -736,6 +737,75 @@ func TestDiagnostic_ReadFailure(t *testing.T) {
 	}
 }
 
+// A CPU can refuse the diagnostic buffer, its state or its protection level, and answer the
+// others: what is known is there, and what is not has its reason. The exit code is that of the
+// diagnostic buffer alone.
+func TestDiagnostic_Partial(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		refused            []uint16
+		code               int
+		text, quiet, warns string
+		known              map[string]any
+	}{
+		{"state", []uint16{wire.SZLCPUState}, 0, "CPU State: unknown (", "UNKNOWN\n", "WARNING: CPU state unknown: ",
+			map[string]any{"cpu_state": "UNKNOWN", "protection_level": "Read/Write Protected", "protection_error": nil}},
+		{"buffer", []uint16{wire.SZLDiagBuffer}, codeProtocol, "CPU State: RUN\nProtection: Read/Write Protected\n", "RUN\n", "",
+			map[string]any{"cpu_state": "RUN", "cpu_state_error": nil, "protection_level": "Read/Write Protected", "protection_error": nil}},
+		{"buffer and level", []uint16{wire.SZLDiagBuffer, wire.SZLProtectionInfo}, codeProtocol, "CPU State: RUN\nProtection: unknown (", "RUN\n", "",
+			map[string]any{"cpu_state": "RUN", "cpu_state_error": nil, "protection_level": nil}},
+		{"buffer and state", []uint16{wire.SZLDiagBuffer, wire.SZLCPUState}, codeProtocol, "Protection: Read/Write Protected\n", "", "WARNING: CPU state unknown: ",
+			map[string]any{"cpu_state": "UNKNOWN", "protection_level": "Read/Write Protected", "protection_error": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakePLC(t)
+			p.szl = func(id, index uint16) fakeReply {
+				if slices.Contains(tc.refused, id) {
+					return fakeReply{ret: 0x05}
+				}
+				return defaultSZL(id, index)
+			}
+			run := func(args ...string) cliResult {
+				t.Helper()
+				r := runCLI(t, p.args(append([]string{"diagnostic"}, args...)...)...)
+				want := ""
+				if tc.code != 0 {
+					want = "read diagnostic buffer failed"
+				}
+				if exitCode(r.err) != tc.code || tc.code != 0 && !strings.Contains(r.err.Error(), want) {
+					t.Fatalf("exit %d, %v, want %d", exitCode(r.err), r.err, tc.code)
+				}
+				return r
+			}
+			for _, format := range []string{"text", "table"} {
+				if r := run("--format", format); !strings.Contains(r.stdout, tc.text) || strings.Contains(r.stdout, "entries") != (tc.code == 0 && format == "text") {
+					t.Errorf("%s:\n%s", format, r.stdout)
+				}
+			}
+			if r := run("--quiet"); r.stdout != tc.quiet || !strings.HasPrefix(r.stderr, tc.warns) || tc.warns == "" && r.stderr != "" {
+				t.Errorf("quiet: %q, %q", r.stdout, r.stderr)
+			}
+			m := run("--format", "json").jsonOut(t)
+			in := "result"
+			if tc.code != 0 {
+				in = "known"
+				if _, ok := m["result"]; ok {
+					t.Error("there is a result beside the error")
+				}
+				wantField(t, m, "runtime", "error", "code")
+			}
+			for name, want := range tc.known {
+				wantField(t, m, want, in, name)
+			}
+			for name, id := range map[string]uint16{"cpu_state_error": wire.SZLCPUState, "protection_error": wire.SZLProtectionInfo} {
+				if text, _ := field(t, m, in, name).(string); (text != "") != slices.Contains(tc.refused, id) {
+					t.Errorf("%s = %q", name, text)
+				}
+			}
+		})
+	}
+}
+
 func TestDiagnostic_ConnectFailureJSONEnvelope(t *testing.T) {
 	port := closedPort(t)
 	r := runCLI(t, "diagnostic", "--ip", "127.0.0.1", "--port", port, "--timeout", "500", "--format", "json").
@@ -789,6 +859,8 @@ func TestFingerprint_ReflectsDeviceRestrictions(t *testing.T) {
 	wantField(t, m, false, "result", "supports_read")
 	wantField(t, m, false, "result", "upload_probe_ok")
 	wantField(t, m, true, "result", "write_likely_allowed")
+	// The table says what the value is concluded from. Here not even a read is answered.
+	runCLI(t, p.args("fingerprint")...).ok(t).has(t, "│ Write likely    │ yes, by the protection level", "PUT/GET", "No write was tried")
 }
 
 // TestProtectionUnknown: when the protection level cannot be read, fingerprint
@@ -822,7 +894,8 @@ func TestProtectionUnknown(t *testing.T) {
 			}
 
 			r := runCLI(t, p.args("fingerprint")...).ok(t).has(t, "│ Protection      │ unknown ")
-			r.lacks(t, "No Protection")
+			r.lacks(t, "No Protection", "yes")
+			r.has(t, "│ Write likely    │ unknown ")
 			if !strings.Contains(r.stderr, "protection level unknown: ") {
 				t.Errorf("fingerprint: stderr = %q, want the reason", r.stderr)
 			}

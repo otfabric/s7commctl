@@ -18,6 +18,9 @@ go mod download
 - **Unit tests**: `make test` (runs tests with race detector).
 - **Coverage**: `make coverage` to generate `coverage.out`; `make cover` to view the report in the browser.
 - **Quick test** (no race): `go test ./...`
+- **With the binary**: `make e2e`.
+- **The container image** (Docker): `make image-test` for what it promises, and `make interop` for python-snap7 and Snap7 as clients of `serve` in it.
+- **Modules**: when one changes, `THIRD_PARTY_NOTICES.md` needs its version and the text of its licence. `make e2e` compares them.
 
 By default, tests do not require a live PLC; they cover CLI wiring, config, validation, and output formatting.
 

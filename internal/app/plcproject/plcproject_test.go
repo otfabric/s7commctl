@@ -93,13 +93,15 @@ func TestLoad_Directory(t *testing.T) {
 
 func TestLoad_Refused(t *testing.T) {
 	dir := write(t, t.TempDir(), map[string]string{"empty/readme.txt": "", "bad/a.db": "\xff", "two/a.db": motor, "three/a.db": motor})
+	none := filepath.Join(dir, "none.db")
+	_, missing := os.Stat(none)
 	for name, paths := range map[string][]string{
-		"no such file":              {filepath.Join(dir, "none.db")},
-		"no .db, .udt":              {filepath.Join(dir, "empty")},
-		"not a TIA Portal":          {filepath.Join(dir, "bad")},
-		"two sources of one":        {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
-		"not a regular file":        {os.DevNull},
-		"no .db, .udt, .nvt, .scl,": {},
+		missing.(*os.PathError).Err.Error(): {none},
+		"no .db, .udt":                      {filepath.Join(dir, "empty")},
+		"not a TIA Portal":                  {filepath.Join(dir, "bad")},
+		"two sources of one":                {filepath.Join(dir, "two", "a.db"), filepath.Join(dir, "three", "a.db")},
+		"not a regular file":                {os.DevNull},
+		"no .db, .udt, .nvt, .scl,":         {},
 	} {
 		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%v: %v, want %q", paths, err, name)

@@ -24,7 +24,11 @@ var fingerprintConfig = config.DefaultFingerprintConfig()
 var fingerprintCmd = &cobra.Command{
 	Use:   "fingerprint",
 	Short: "Fingerprint an S7 device",
-	RunE:  runFingerprint,
+	Long: `Read the identity, the protection level and what the connection was given, and try one read and
+one list of blocks. "Write likely" is concluded from the protection level of the CPU alone. It
+does not look at whether PUT/GET access is permitted, or whether a data block is optimized or
+write-protected, and it tries no write.`,
+	RunE: runFingerprint,
 }
 
 func init() {

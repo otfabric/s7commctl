@@ -23,7 +23,7 @@ Include a clear description, steps to reproduce, and the impact. We will acknowl
 - **Writes**: The `write` command can modify PLC memory and requires explicit `--dangerous`. Unless `--force` is set, it asks for confirmation with a prompt that names the length, type and value, the address, area, DB, offset and bit, the IP and port, and the rack and slot or TSAPs; these can come from `S7COMMCTL_*` variables. `--type bool` requires `--bit` and writes that one bit; without `--bit` it is refused before the prompt. `--type string` reads the STRING's declared maximum (byte 0) first, refuses a longer value and leaves byte 0 unchanged. Use with care in production.
 - **Generated code**: `generate` writes to no PLC. Code made with `--writable` can write, in the program that uses it: that is experimental, was tried with simulators only, and is no safety function. The names in an export become Go identifiers and quoted text; read the code of an export that you do not trust before you build it. `--output` replaces a file that `generate go` wrote, and another one only with `--overwrite`.
 - **Device-supplied text**: identification texts come from the device. Text and table output (and `--quiet`) of `identify`, `fingerprint` and `profile`, and the text output of `project`, `generate` and `serve` for texts of an export, and all error messages, print non-printable characters and invalid UTF-8 as `\xNN`; JSON escapes them as JSON does.
-- **Protection level**: when `fingerprint` or `diagnostic` cannot read the protection level, they report it as unknown (`null` and `protection_error` in JSON, `unknown` with the reason in text and table output), and `fingerprint` reports `write_likely_allowed: false`.
+- **Protection level**: when `fingerprint` or `diagnostic` cannot read the protection level, they report it as unknown (`null` and `protection_error` in JSON, `unknown` with the reason in text and table output), and `fingerprint` reports `write_likely_allowed: false`. That value is concluded from the protection level alone: true is no evidence that a write is allowed, and false is also the answer when the level is unknown.
 - **Credentials**: The tool does not store passwords; S7 over ISO-on-TCP (port 102) typically relies on network segmentation and PLC protection levels rather than application-level authentication. Ensure targets are not exposed to untrusted networks.
 
 ## Listeners
@@ -42,6 +42,7 @@ The defaults accept local clients only. None of them authenticates or encrypts. 
 
 - **What a client can do:** read and write the simulated memory. `serve` connects to no PLC and passes nothing on, so it has no `--dangerous`.
 - **What it tells:** the values, and with them the numbers and lengths of the data blocks of your project. The export itself and the names in it do not go over the network. They are in the output: look at who can read a CI log.
+- **In the container image** it listens on every IPv4 address of the container, and still starts only when somebody is named. `-p 1102:1102` publishes the port to every network of the machine, and `-p 127.0.0.1:1102:1102` does not. A client through a published port can have an address of Docker, and `--allow-client` with that one lets in everybody who comes that way ([docs/container.md](docs/container.md#who-gets-in)).
 - It has no passwords and no protection levels, and shows none. Write protection of a whole data block is part of the simulation. Restrictions of single members are checked by generated code only, and another client can write there.
 
 ## Limits
@@ -60,5 +61,9 @@ The defaults accept local clients only. None of them authenticates or encrypts. 
 | Waiting for the PLC's answer to one request | `--request-timeout` (`0`: no limit; negative: refused with exit 2), since v0.12.0; when it is not set, `--timeout`, default 5000 ms (`0` or negative: no limit), since v0.11.0. With `--source-addr` or `--proxy`, no limit means `--timeout` (`0` or negative: 5 s) plus 100 ms, since v0.14.0 | The command ends with exit 5 (timeout) and the connection is closed; a read reports status `timeout` |
 | A `write --type string` or `wstring` value | 254 octets or 16382 characters, and the declared maximum (byte 0 or the first word, read before the write) | Refused with exit 2; nothing is written |
 | Consecutive `record` samples that fail with a transport error or timeout | `--max-failures`, default 5 (`0`: no limit) | `record` stops: the connection is lost, exit 4 or 5 |
+
+## The container image
+
+`ghcr.io/otfabric/s7commctl` runs without root and without a shell, and needs no capability and no writable file system. Each version is scanned before it gets its tag, and a critical or high vulnerability that has a fix stops it. A tag never gets another image, so a fix for one that becomes known later is a new version. Its provenance can be [verified](docs/container.md#what-is-in-it).
 
 For protocol and safety behavior, see [README.md](README.md) and [PROTOCOL.md](PROTOCOL.md).

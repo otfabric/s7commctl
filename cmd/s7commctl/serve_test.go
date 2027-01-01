@@ -187,6 +187,32 @@ func TestServeScenario(t *testing.T) {
 	}
 }
 
+// A fault for an area that the project does not have happens to a client that asks for it, in
+// place of the answer that there is no such area, and counts.
+func TestServeFaultOfMissingArea(t *testing.T) {
+	c := tank(t, tankBlock)
+	c.Scenario = filepath.Join(projectDir(t, map[string]string{"s.json": `{"version":1,
+		"faults":[{"name":"no markers","kind":"refuse","code":"0x03","areas":["M"],"times":1}]}`}), "s.json")
+	s := startServe(t, c)
+	if areas := field(t, s.first, "areas").([]any); len(areas) != 1 || areas[0] != "I" {
+		t.Fatalf("areas %v", areas)
+	}
+	plc, err := s.connect(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []byte{0x03, 0x0A} {
+		r, err := plc.ReadArea(t.Context(), model.Address{Area: model.AreaMerkers, Start: 0, Size: 1})
+		if err != nil || r.ReturnCode != want {
+			t.Errorf("read %d: %v, %+v, want 0x%02X", i+1, err, r, want)
+		}
+	}
+	events, err := s.stop()
+	if err != nil || strings.Count(events, `"event":"FaultHappened"`) != 1 || strings.Count(events, `"event":"ItemRefused"`) != 1 {
+		t.Errorf("%v\n%s", err, events)
+	}
+}
+
 // Who is not named does not get in, and the address of a client is not the only thing that
 // is looked at: a wildcard address needs somebody to be named.
 func TestServeClients(t *testing.T) {
@@ -391,7 +417,7 @@ func TestServeErrors(t *testing.T) {
 		"no project":        {2, "--project is required", nil},
 		"an argument":       {2, "unknown command", []string{dir}},
 		"a format":          {2, "text or jsonl", append(from, "--format", "table")},
-		"no such project":   {3, "no such", []string{"--project", dir + "x"}},
+		"no such project":   {3, noSuchFile(t), []string{"--project", dir + "x"}},
 		"no such scenario":  {3, "--scenario: ", append(from, "--scenario", files+"x")},
 		"no file":           {3, "is not a regular file", append(from, "--scenario", files)},
 		"no scenario":       {3, "bad.json: twin: scenario", append(from, "--scenario", filepath.Join(files, "bad.json"))},

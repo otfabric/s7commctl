@@ -120,6 +120,8 @@ No flags.
 
 Read diagnostic buffer from S7 device
 
+It reads the CPU state and the protection level too. A PLC can refuse one of the three and answer the others. What is known is printed, and what is not is `unknown` with the reason. Only without the diagnostic buffer the command fails, with the exit code of that; then the state and the level are printed before the error, when one of them is known. With `--quiet` it prints the state alone, and why it is not known on stderr.
+
 | Flag | Type | Meaning |
 |---|---|---|
 | `--auto-rack-slot` | bool | Auto-detect rack/slot [env: S7COMMCTL_AUTO_RACK_SLOT] |
@@ -163,6 +165,13 @@ Discover S7 devices on a network
 ## `s7commctl fingerprint`
 
 Fingerprint an S7 device
+
+**`Write likely`,** and `write_likely_allowed` in JSON, is concluded from one thing: the protection level that the CPU tells (SZL `0x0232`) is "No Protection". It leaves out:
+
+- whether PUT/GET access is permitted, which S7-1200 and S7-1500 need for classic S7comm. It can be yes while the CPU refuses every read, which is `supports_read` false;
+- whether the data block that you want to write is optimized, write-protected or there at all.
+
+No write is tried. A yes is no permission and no promise, and only a level 2 or 3 is a reason to expect a refusal.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -558,10 +567,11 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 - **Who gets in can write.** The simulated controller refuses a write only to a data block that is write-protected as a whole. What the project says of single members, such as `ReadOnly` or `ExternalWritable`, is checked by generated code before it writes, and another client can write there. All this changes the memory of this command and no PLC, so there is no `--dangerous`.
 - stdout has a first line with the address, and then connections, refused requests and what the scenario did. A write that was done is not there. Clients never wait for stdout or stderr: when stdout is too slow, lines are dropped. At the end a line on stderr says how many are missing, and why ([reasons](json-output.md#serve)).
 - SIGINT and SIGTERM end it with exit code 0, within 9 seconds also when something hangs. When stdout does not take the last lines, or the simulated controller does not end in time, the exit code is 10; a stderr that takes nothing changes no exit code. One that comes while it still reads the project ends it after that, and it never listens. Only in the first milliseconds of the process, before it has set itself up, a signal ends it without an exit code of its own.
+- **On Windows** there are no signals between programs, so `taskkill` without `/F` ends it only when it has a window of its own ([what ends it there](#the-end-of-serve-on-windows)).
 - It ends by itself with 10 when stdout takes nothing any more, also when its reader goes away, or when the scenario cannot go on.
 - `--check` goes with `--listen`, `--timeout` and `--format` only. The exit code is 0 as soon as something accepts a TCP connection there, and 4 when nothing does. **It does not know who listens:** when another program has the port, `serve` fails and `--check` is content. A job takes the address from the first line of its own `serve`: see [the script](../EXAMPLES.md#serve-a-simulated-controller-from-tia-portal-exports).
 - A flag that would do nothing is an error (exit 2): an empty one, `--timeout` without `--check`, and others with it.
-- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted and never happens.
+- A fault for an area that the project does not have, such as `"areas": ["M"]` without a tag in M, is accepted, and it happens: a client that asks for that area gets the fault, in place of the code `0x0A` for an area that is not there, and it counts for `after` and `times`.
 
 | Flag | Type | Meaning |
 |---|---|---|
@@ -575,6 +585,22 @@ It is made from the files that TIA Portal exports: it has the data blocks with s
 | `--scenario` | string | Path to a JSON file: what the values do over time, and what goes wrong |
 | `--timeout` | int | How long --check waits, in milliseconds [env: S7COMMCTL_TIMEOUT] (default 5000) |
 | `--zero-unknown` | bool | Take zero for each start value that is not understood, and print it |
+
+### The end of serve on Windows
+
+Tested in CI with `s7commctl.exe` on Windows Server 2025 (amd64) and Windows 11 (arm64):
+
+| What is done | What happens | Exit code |
+|---|---|---|
+| Ctrl-C or Ctrl-Break in its console, or sent by a program | It ends in order, as after SIGTERM elsewhere | 0 |
+| `taskkill /PID` when it has a console window of its own, which is as closing the window | It ends in order | 0 |
+| `taskkill /PID` when it has none, such as a process that a script or a service started | Windows refuses, and it goes on | |
+| `taskkill /F /PID`, which is as `Stop-Process` and the Task Manager | It is gone at once. Nothing is left running, and the last lines can be missing | 1 |
+| stdout takes nothing any more, or its reader goes away | It ends | 10 |
+
+- **A program that wants the exit code 0** starts it in a process group of its own (`CREATE_NEW_PROCESS_GROUP`) and sends Ctrl-Break with `GenerateConsoleCtrlEvent`. Windows sends Ctrl-C only to all processes of a console. Without that, `taskkill /F` does no harm: `serve` writes no file, and only the memory of the simulated controller is lost.
+- **After closing the window** Windows waits about 5 seconds, as Microsoft documents it, and then ends a process itself. That is less than the 9 seconds that `serve` can need when something hangs. This case was not tested.
+- **A start with a stderr that another process is blocked on** hangs before `serve` begins. Windows does one thing at a time with a pipe, and a program written in Go looks at its stderr first.
 
 ## `s7commctl sniff`
 

@@ -1,5 +1,45 @@
 # s7commctl Releases
 
+## v0.18.0
+
+**Status:** draft
+**Previous release:** v0.17.0
+
+A container image with the simulated controller, for the tests of an S7 client in any language, and tests on Windows. Built on go-s7comm v0.31.0, as v0.17.0.
+
+**`serve` is a simulator and no PLC,** in the image too. Nothing in this release was compared with a physical controller.
+
+### Added
+
+- **The container image `ghcr.io/otfabric/s7commctl:0.18.0`** for Linux on amd64 and arm64: the binary of the release, without root and without a shell. It needs no writable file system and no capability. [docs/container.md](docs/container.md) says how to use it, and how to let clients in: nobody gets in by default, and a client through a published port often has an address of Docker.
+  - It has a health check that needs no flag, `docker stop` ends it with 0, and the licences are in it.
+  - It is tested and scanned on machines of both kinds before it gets its tag, and has build provenance. A tag is never given to another image, and there is no `latest`.
+- **`THIRD_PARTY_NOTICES.md`** has the licences of everything in a binary.
+- **`diagnostic --format json`** has `cpu_state_error`, and `known` beside an `error`: see Fixed.
+
+### Changed
+
+- **`fingerprint` says what "Write likely" is concluded from.** The table has the line `Write likely`, and under it what was not looked at: PUT/GET permission, optimized access and write-protected data blocks. `write_likely_allowed` in JSON has the same name and the same values as before. It is true when the protection level is "No Protection", and that is less than its name promises: it can be true where the PLC refuses every read and write.
+
+### Fixed
+
+- **`diagnostic` says why the CPU state is not known,** in `cpu_state_error` in JSON and in the text. Before, it was `UNKNOWN` without a reason. `cpu_state` stays a string and the exit code stays 0.
+- **`diagnostic` shows the CPU state and the protection level also when the PLC refuses the diagnostic buffer:** in text before the error, and in JSON in `known`. Before, there was only the error. The exit code is that of the error, as before.
+- **A wrong limit in the notes of v0.17.0:** a fault of a scenario for an area that the project does not have does happen. A client that asks for that area gets the fault in place of the code `0x0A`, and it counts for `after` and `times`. Only the text was wrong, and `serve` is the same.
+
+### Known limitations
+
+- **Windows:** `taskkill` without `/F` does not end a `serve` without a window of its own, and with `/F` it ends at once, with exit 1 and maybe without its last lines. Ctrl-C and Ctrl-Break end it with 0 ([all cases](docs/commands.md#the-end-of-serve-on-windows)).
+- The time zero of a scenario is near to the line `Listening`, and not exactly then.
+
+### Tests
+
+- **Windows, amd64 and arm64, now in CI:** the unit tests, and the end-to-end tests with `s7commctl.exe`: Ctrl-C, Ctrl-Break, `taskkill` with and without `/F`, a stdout that is closed or blocked, a stderr that is blocked, the exit codes, and that no process is left. **v0.17.0 was built for Windows and was not tested there,** which its notes do not say. Nothing had to be changed in s7commctl for Windows.
+- **python-snap7 3.9.1 and Snap7 (1.4.3) as clients of `serve` in the image, now in CI,** on amd64 and arm64: they read values that change together, write one and read it back, get a write refused that the scenario refuses, and are served again after an ended connection. For v0.17.0 python-snap7 was tried by hand. Both were written by others than go-s7comm, and are not fully independent of each other: the API of python-snap7 follows that of Snap7. This shows that clients of others work with the simulator, and nothing about a real controller.
+- A stdout that takes nothing any more, on each system.
+
+---
+
 ## v0.17.0
 
 **Date:** 2027-01-01
