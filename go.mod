@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/otfabric/go-cotp v1.4.4
-	github.com/otfabric/go-s7comm v0.33.0
+	github.com/otfabric/go-s7comm v0.34.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 )

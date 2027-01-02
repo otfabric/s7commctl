@@ -6,7 +6,7 @@ s7commctl is licensed under the MIT License ([LICENSE](LICENSE)). A binary of s7
 |---|---|---|---|
 | `github.com/inconshreveable/mousetrap` | v1.1.0 | Apache-2.0 | Windows only |
 | `github.com/otfabric/go-cotp` | v1.4.4 | MIT | all |
-| `github.com/otfabric/go-s7comm` | v0.33.0 | MIT | all |
+| `github.com/otfabric/go-s7comm` | v0.34.0 | MIT | all |
 | `github.com/otfabric/go-tpkt` | v1.2.2 | MIT | all |
 | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 | all |
 | `github.com/spf13/pflag` | v1.1.0 | BSD-3-Clause | all |
