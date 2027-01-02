@@ -1,5 +1,23 @@
 # s7commctl Releases
 
+## v0.19.1
+
+**Date:** not released
+**Previous release:** v0.19.0
+
+Built on go-s7comm v0.34.0 (was v0.33.0). No command, flag, output or exit code changes. Nothing in this release was tested with a physical controller.
+
+### If you use code from `generate go --writable` (v0.16.0 or later), read this
+
+That code writes with `typed.Writer` of go-s7comm, and **v0.29.0 to v0.33.0 of it could send a write with an authorization from before.** When two writes of one value were started at once, the older value could replace the newer one. And a write that waited behind one without an outcome could be sent after `Resolve`, although your function had not been asked since.
+
+- **Go to go-s7comm v0.34.0 in the program that has the generated code:** `go get github.com/otfabric/go-s7comm@v0.34.0`. The code itself stays as it is, and need not be generated again.
+- Such a write is not sent now. Its outcome is `OutcomeNotSent`, and the error matches `typed.ErrAuthorizationExpired`. Call `Write` again, which asks your function again. The [release notes of go-s7comm](https://github.com/otfabric/go-s7comm/blob/main/RELEASE.md#v0340) say who notices it.
+
+**s7commctl itself is not affected:** it writes with the command `write` only, one value at a time, and has no `typed.Writer`.
+
+---
+
 ## v0.19.0
 
 **Date:** 2027-01-02
